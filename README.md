@@ -4,7 +4,10 @@
 
 ## Скачать
 
-[**AreaM2Launcher.exe**](https://github.com/DrFrisk/AreaM2-Launcher/releases/latest/download/AreaM2Launcher.exe) — для Windows, Python не нужен. Файл не подписан: если SmartScreen предупредит, нажмите «Подробнее» → «Выполнить в любом случае».
+- [**AreaM2Setup.exe**](https://github.com/DrFrisk/AreaM2-Launcher/releases/latest/download/AreaM2Setup.exe) — установщик (около 20 МБ) с выбором папки. Игра и моды скачиваются в `<папка>/game` при первом нажатии «ИГРАТЬ».
+- [AreaM2Launcher.exe](https://github.com/DrFrisk/AreaM2-Launcher/releases/latest/download/AreaM2Launcher.exe) — портативная версия без установки, игра ставится в стандартную `.minecraft`.
+
+Для Windows, Python не нужен. Файлы не подписаны: если SmartScreen предупредит, нажмите «Подробнее» → «Выполнить в любом случае». Для игры нужно около 2 ГБ свободного места.
 
 ## Запуск из исходников
 
@@ -17,13 +20,15 @@ python launcher.py
 
 Дальше: выбрать аккаунт → «ИГРАТЬ». При первом запуске скачиваются Minecraft, NeoForge и моды, при следующих — только изменившиеся файлы.
 
-## Сборка в .exe
+## Сборка .exe и установщика
+
+Нужен Inno Setup 6 (`winget install JRSoftware.InnoSetup`).
 
 ```
 powershell -ExecutionPolicy Bypass -File build_exe.ps1
 ```
 
-Готовый файл: `dist/AreaM2Launcher.exe`. Игрокам Python не нужен. Фон, значки и список сборок вшиты в файл, моды скачиваются из репозитория. После изменения кода, картинок или значков `.exe` нужно пересобрать; обновления модов пересборки не требуют.
+Готовые файлы: `dist/AreaM2Setup.exe` и `dist/AreaM2Launcher.exe`. Игрокам Python не нужен. Фон, значки и список сборок вшиты в файл, моды скачиваются из репозитория. После изменения кода, картинок или значков `.exe` нужно пересобрать; обновления модов пересборки не требуют.
 
 ## Что где лежит
 

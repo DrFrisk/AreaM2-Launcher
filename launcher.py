@@ -10,6 +10,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -59,13 +60,23 @@ BUILDS_CACHE = Path.home() / ".simple_mc_launcher_builds.json"
 # ======================================================================
 #  Конфиг
 # ======================================================================
+def default_game_dir():
+    """Куда ставить игру. Установленный лаунчер — в папку, выбранную в установщике (<папка>\\game),
+    портативный .exe и запуск из исходников — в стандартную .minecraft."""
+    if getattr(sys, "frozen", False):
+        app_dir = Path(sys.executable).resolve().parent
+        if (app_dir / "unins000.exe").exists():          # признак установки через установщик
+            return str(app_dir / "game")
+    return mll.utils.get_minecraft_directory()
+
+
 def default_config():
     return {
         "accounts": [{"type": "offline", "name": "Player"}],
         "account": "Player · офлайн",
         "ms_client_id": "",
         "bg_rotate": True,
-        "dir": mll.utils.get_minecraft_directory(),
+        "dir": default_game_dir(),
         "active": "",
         "ram": 0,                 # 0 = рекомендуемое значение сборки
         "autoconnect": True,
@@ -115,7 +126,11 @@ def load_builds(remote=True):
 def load_config():
     cfg = default_config()
     try:
-        cfg.update(json.loads(CONFIG.read_text(encoding="utf-8")))
+        saved = json.loads(CONFIG.read_text(encoding="utf-8"))
+        # папку, записанную по умолчанию прежней версией, заменяем на папку установки
+        if saved.get("dir") == mll.utils.get_minecraft_directory() and not saved.get("dir_chosen"):
+            saved.pop("dir")
+        cfg.update(saved)
     except Exception:
         pass
     return cfg
@@ -517,7 +532,6 @@ def ensure_neoforge(mc_ver, nf_ver, mc_dir, cb, status=lambda t: None):
         java = mll.runtime.get_executable_path("java-runtime-delta", mc_dir)   # Java 21 от Mojang
     except Exception:
         pass
-    import sys
     # Java берёт доверенные сертификаты из системного хранилища Windows (как и Python через truststore)
     trust = ["-Djavax.net.ssl.trustStoreType=WINDOWS-ROOT"] if sys.platform == "win32" else []
     res = subprocess.run([java or "java", *trust, "-jar", str(installer), "--installClient", str(mc_dir)],
@@ -526,6 +540,102 @@ def ensure_neoforge(mc_ver, nf_ver, mc_dir, cb, status=lambda t: None):
     if res.returncode != 0 or not has():
         raise RuntimeError("Установщик NeoForge: " + (res.stdout + res.stderr)[-500:])
     return vid
+
+
+# ======================================================================
+#  Список серверов (servers.dat, формат NBT)
+# ======================================================================
+SERVER_NAME = "Участок M2 | SCP RP"
+_NBT_FIXED = {1: 1, 2: 2, 3: 4, 4: 8, 5: 4, 6: 8}      # типы фиксированной длины
+_NBT_ARRAY = {7: 1, 11: 4, 12: 8}                      # массивы: длина элемента
+
+
+def _nbt_read(buf, pos, t):
+    """-> (значение, новая позиция). compound = {имя(bytes): (тип, значение)}, list = (тип, [значения])."""
+    def take(n):
+        nonlocal pos
+        if n < 0 or pos + n > len(buf):
+            raise ValueError("повреждённый NBT")
+        pos += n
+        return buf[pos - n:pos]
+    if t in _NBT_FIXED:
+        return take(_NBT_FIXED[t]), pos
+    if t == 8:
+        return take(struct.unpack(">H", take(2))[0]), pos
+    if t in _NBT_ARRAY:
+        n = take(4)
+        return n + take(struct.unpack(">i", n)[0] * _NBT_ARRAY[t]), pos
+    if t == 9:
+        et = take(1)[0]
+        items = []
+        for _ in range(struct.unpack(">i", take(4))[0]):
+            v, pos = _nbt_read(buf, pos, et)
+            items.append(v)
+        return (et, items), pos
+    if t == 10:
+        d = {}
+        while True:
+            ct = take(1)[0]
+            if ct == 0:
+                return d, pos
+            name = take(struct.unpack(">H", take(2))[0])
+            v, pos = _nbt_read(buf, pos, ct)
+            d[name] = (ct, v)
+    raise ValueError("неизвестный тип NBT")
+
+
+def _nbt_write(t, v):
+    if t in _NBT_FIXED or t in _NBT_ARRAY:
+        return v
+    if t == 8:
+        return struct.pack(">H", len(v)) + v
+    if t == 9:
+        et, items = v
+        return bytes([et]) + struct.pack(">i", len(items)) + b"".join(_nbt_write(et, x) for x in items)
+    out = b"".join(bytes([ct]) + _nbt_write(8, name) + _nbt_write(ct, x) for name, (ct, x) in v.items())
+    return out + b"\x00"
+
+
+def ensure_server(game_dir: Path, ip=MAIN_SERVER, name=SERVER_NAME):
+    """Сервер всегда первый в списке «Сетевая игра»; остальные записи игрока сохраняются."""
+    path = game_dir / "servers.dat"
+    root = {}
+    if path.exists():
+        try:
+            data = path.read_bytes()
+            if data[:1] != b"\x0a":
+                raise ValueError("не NBT")
+            n = struct.unpack(">H", data[1:3])[0]
+            root, _ = _nbt_read(data, 3 + n, 10)
+        except Exception:
+            shutil.copyfile(path, path.with_suffix(".dat.bak"))   # не теряем непонятный файл
+            root = {}
+    _, (etype, servers) = root.get(b"servers", (9, (10, [])))
+    if etype != 10:
+        servers = []
+    norm = lambda a: a.lower().removesuffix(b":25565")
+    mine = norm(ip.encode())
+    entry = next((e for e in servers if norm(e.get(b"ip", (8, b""))[1]) == mine), {})
+    entry = dict(entry)
+    entry[b"name"] = (8, name.encode("utf-8"))
+    entry[b"ip"] = (8, ip.encode("utf-8"))
+    entry.pop(b"hidden", None)
+    rest = [e for e in servers if norm(e.get(b"ip", (8, b""))[1]) != mine]
+    root[b"servers"] = (9, (10, [entry] + rest))
+    game_dir.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".dat.tmp")
+    tmp.write_bytes(b"\x0a\x00\x00" + _nbt_write(10, root))
+    tmp.replace(path)
+
+
+def data_version(mc_dir, mc_ver):
+    """Номер формата данных Minecraft (для строки version в options.txt)."""
+    try:
+        import zipfile
+        with zipfile.ZipFile(Path(mc_dir) / "versions" / mc_ver / f"{mc_ver}.jar") as z:
+            return int(json.loads(z.read("version.json"))["world_version"])
+    except Exception:
+        return None
 
 
 # ======================================================================
@@ -669,6 +779,10 @@ class App(ctk.CTk):
         self.backdrop = Backdrop(self)
         ctk.set_appearance_mode("dark")
         self.title("Minecraft Launcher")
+        try:                                   # своя иконка окна и панели задач
+            self.iconbitmap(str(ASSETS_DIR / "icon.ico"))
+        except Exception:
+            pass
         self.geometry("980x620")
         self.minsize(900, 580)
         self.cfg = load_config()
@@ -873,7 +987,7 @@ class App(ctk.CTk):
             lbl = ctk.CTkLabel(c, text="", width=70, text_color=MUTED)
             s = ctk.CTkSlider(c, from_=a, to=b, number_of_steps=steps, progress_color=ACCENT,
                               button_color=ACCENT, button_hover_color=ACCENT_H,
-                              command=lambda v, l=lbl, f=fmt: l.configure(text=f(v)))
+                              command=lambda v, l=lbl, f=fmt, k=key: (l.configure(text=f(v)), self.on_game_option(k)))
             s.grid(row=r, column=1, sticky="ew", padx=10)
             lbl.grid(row=r, column=2, padx=(0, 22))
             self.g[key] = (s, lbl, fmt)
@@ -890,14 +1004,17 @@ class App(ctk.CTk):
         sw.grid(row=7, column=0, columnspan=3, sticky="w", padx=22, pady=(10, 4))
         self.g_full = ctk.BooleanVar()
         self.g_vsync = ctk.BooleanVar()
-        ctk.CTkSwitch(sw, text="Полный экран", variable=self.g_full, progress_color=ACCENT).pack(side="left", padx=(0, 28))
-        ctk.CTkSwitch(sw, text="Вертикальная синхр.", variable=self.g_vsync, progress_color=ACCENT).pack(side="left", padx=(0, 28))
+        ctk.CTkSwitch(sw, text="Полный экран", variable=self.g_full, progress_color=ACCENT,
+                      command=lambda: self.on_game_option("fullscreen")).pack(side="left", padx=(0, 28))
+        ctk.CTkSwitch(sw, text="Вертикальная синхр.", variable=self.g_vsync, progress_color=ACCENT,
+                      command=lambda: self.on_game_option("enableVsync")).pack(side="left", padx=(0, 28))
         ctk.CTkLabel(sw, text="Язык").pack(side="left", padx=(0, 8))
         self.g_lang = ctk.CTkOptionMenu(sw, values=["ru_ru", "en_us", "uk_ua", "de_de", "fr_fr", "es_es"],
-                                        fg_color=PANEL2, button_color=PANEL2, width=110)
+                                        fg_color=PANEL2, button_color=PANEL2, width=110,
+                                        command=lambda v: self.on_game_option("lang"))
         self.g_lang.pack(side="left")
-        ctk.CTkButton(c, text="Применить", width=150, height=40, fg_color=ACCENT, hover_color=ACCENT_H,
-                      text_color="#06210f", command=self.save_game_options).grid(
+        ctk.CTkLabel(c, text="✓ Сохраняется сразу. Применится при следующем запуске игры.",
+                     font=(FONT, 12), text_color=ACCENT).grid(
             row=8, column=0, columnspan=3, sticky="w", padx=22, pady=(16, 18))
 
     # ---------- страница «Лаунчер» ----------
@@ -906,7 +1023,7 @@ class App(ctk.CTk):
         c = self.card(p)
         c.pack(fill="x")
         c.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(c, text="Папка Minecraft (.minecraft)", text_color=MUTED, font=(FONT, 12)).grid(
+        ctk.CTkLabel(c, text="Папка игры (Minecraft, моды, миры)", text_color=MUTED, font=(FONT, 12)).grid(
             row=0, column=0, sticky="w", padx=22, pady=(18, 0))
         self.dir_entry = ctk.CTkEntry(c, height=38, fg_color=PANEL2, border_width=0)
         self.dir_entry.insert(0, self.cfg["dir"])
@@ -1119,6 +1236,7 @@ class App(ctk.CTk):
     def pick_dir(self):
         d = filedialog.askdirectory(initialdir=self.cfg["dir"])
         if d:
+            self.cfg["dir_chosen"] = True
             self.dir_entry.delete(0, "end"); self.dir_entry.insert(0, d)
             self.save_misc()
 
@@ -1176,8 +1294,9 @@ class App(ctk.CTk):
 
     def load_game_options(self):
         self.game_sub.configure(
-            text=f"Сборка: {self.active['name']} · записывается в options.txt, применится при запуске игры")
+            text=f"Сборка: {self.active['name']}")
         o = read_options(self.options_path())
+        o.update(self.cfg.get("pending_options", {}).get(self.build_key(self.active), {}))
 
         def f(key, default):
             try:
@@ -1202,22 +1321,44 @@ class App(ctk.CTk):
         self.g_vsync.set(o.get("enableVsync", "true") == "true")
         self.g_lang.set(o.get("lang", "ru_ru"))
 
-    def save_game_options(self):
-        g = {k: self.g[k][0].get() for k in self.g}
-        upd = {
-            "fov": round((g["fov"] - 70) / 40, 2),
-            "renderDistance": int(g["renderDistance"]),
-            "maxFps": int(g["maxFps"]),
-            "guiScale": int(g["guiScale"]),
-            "gamma": round(g["gamma"], 2),
-            "soundCategory_master": round(g["soundCategory_master"], 2),
-            "soundCategory_music": round(g["soundCategory_music"], 2),
-            "fullscreen": str(self.g_full.get()).lower(),
-            "enableVsync": str(self.g_vsync.get()).lower(),
-            "lang": self.g_lang.get(),
-        }
-        write_options(self.options_path(), upd)
-        messagebox.showinfo("Настройки", "Сохранено. Применится при запуске игры.")
+    @staticmethod
+    def build_key(b):
+        return b.get("id") or b["name"]
+
+    def on_game_option(self, key):
+        """Запомнить изменение; в options.txt оно попадёт перед запуском игры."""
+        if key == "fullscreen":
+            value = str(self.g_full.get()).lower()
+        elif key == "enableVsync":
+            value = str(self.g_vsync.get()).lower()
+        elif key == "lang":
+            value = self.g_lang.get()
+        else:
+            v = self.g[key][0].get()
+            if key == "fov":
+                value = str(round((v - 70) / 40, 3))
+            elif key in ("renderDistance", "maxFps", "guiScale"):
+                value = str(int(round(v)))
+            else:
+                value = str(round(v, 2))
+        pend = self.cfg.setdefault("pending_options", {}).setdefault(self.build_key(self.active), {})
+        pend[key] = value
+        save_config(self.cfg)
+
+    def apply_game_options(self, b, game_dir: Path, mc_dir):
+        """Перед запуском: записать то, что игрок изменил в лаунчере (правки из самой игры не трогаем)."""
+        pend = self.cfg.get("pending_options", {}).get(self.build_key(b))
+        if not pend:
+            return
+        path = game_dir / "options.txt"
+        upd = dict(pend)
+        if not path.exists():                       # без version игра считает файл очень старым
+            ver = data_version(mc_dir, b["minecraft"])
+            if ver:
+                upd = {"version": ver, **upd}
+        write_options(path, upd)
+        self.cfg["pending_options"].pop(self.build_key(b), None)
+        save_config(self.cfg)
 
     # ======================================================================
     #  Запуск
@@ -1246,6 +1387,7 @@ class App(ctk.CTk):
     def run_game(self, acc, b):
         mc_dir = self.cfg["dir"]
         try:
+            Path(mc_dir).mkdir(parents=True, exist_ok=True)
             cb = {
                 "setStatus": lambda t: self.ui(lambda: self.set_status(t)),
                 "setProgress": lambda v: self.ui(lambda: self.progress.set(v / max(self.pmax, 1))),
@@ -1275,6 +1417,11 @@ class App(ctk.CTk):
             if b.get("manifest"):   # моды/конфиги сборки: GitHub или локальная папка, только изменившееся
                 sync_pack(b["manifest"], game_dir,
                           lambda t, fr: self.ui(lambda: (self.set_status(t), self.progress.set(fr))))
+            self.apply_game_options(b, game_dir, mc_dir)
+            try:
+                ensure_server(game_dir)             # AreaM2 всегда есть в «Сетевой игре»
+            except Exception as e:
+                print("servers.dat:", e)
             self.ui(lambda: self.set_status("Проверка аккаунта…"))
             auth, extra_jvm = auth_options(acc, self.cfg)   # обновляет токены
             save_config(self.cfg)
