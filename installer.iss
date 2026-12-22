@@ -36,3 +36,5 @@ Name: "{autodesktop}\AreaM2 Launcher"; Filename: "{app}\AreaM2Launcher.exe"; Tas
 
 [Run]
 Filename: "{app}\AreaM2Launcher.exe"; Description: "{cm:LaunchProgram,AreaM2 Launcher}"; Flags: nowait postinstall skipifsilent
+; после тихого обновления из самого лаунчера — запустить его снова
+Filename: "{app}\AreaM2Launcher.exe"; Flags: nowait skipifnotsilent

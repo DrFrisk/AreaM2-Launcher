@@ -5,11 +5,13 @@
 Вход: офлайн (по нику).
 """
 import json
+import os
 import re
 import shutil
 import socket
 import struct
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -46,6 +48,10 @@ MUTED = "#8b91a3"
 RED = "#ef5b5b"
 FONT = "Segoe UI"
 
+APP_VERSION = "1.0.3"               # версия лаунчера (тег релиза: v<версия>)
+UPDATE_API = "https://api.github.com/repos/DrFrisk/AreaM2-Launcher/releases/latest"
+RELEASES_PAGE = "https://github.com/DrFrisk/AreaM2-Launcher/releases/latest"
+SETUP_NAME = "AreaM2Setup.exe"
 MAIN_SERVER = "AreaM2.exaroton.me"   # основной сервер (используется, если в сборке сервер не указан)
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 LINKS = [                            # кнопки в левой панели: (иконка в assets/, подпись, ссылка)
@@ -63,11 +69,19 @@ BUILDS_CACHE = Path.home() / ".simple_mc_launcher_builds.json"
 def default_game_dir():
     """Куда ставить игру. Установленный лаунчер — в папку, выбранную в установщике (<папка>\\game),
     портативный .exe и запуск из исходников — в стандартную .minecraft."""
+    app_dir = installed_dir()
+    if app_dir:
+        return str(app_dir / "game")
+    return mll.utils.get_minecraft_directory()
+
+
+def installed_dir():
+    """Папка программы, если лаунчер поставлен установщиком, иначе None."""
     if getattr(sys, "frozen", False):
         app_dir = Path(sys.executable).resolve().parent
-        if (app_dir / "unins000.exe").exists():          # признак установки через установщик
-            return str(app_dir / "game")
-    return mll.utils.get_minecraft_directory()
+        if (app_dir / "unins000.exe").exists():
+            return app_dir
+    return None
 
 
 def default_config():
@@ -445,6 +459,42 @@ def _download(url, part: Path, attempts=6):
             time.sleep(min(2 * n, 10))
 
 
+def version_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+
+def find_update():
+    """Новый релиз лаунчера на GitHub -> dict(version, url, sha256) или None."""
+    r = requests.get(UPDATE_API, timeout=10, headers={"Accept": "application/vnd.github+json"})
+    r.raise_for_status()
+    rel = r.json()
+    ver = rel.get("tag_name", "").lstrip("v")
+    if version_tuple(ver) <= version_tuple(APP_VERSION):
+        return None
+    for a in rel.get("assets", []):
+        digest = a.get("digest") or ""
+        if a.get("name") == SETUP_NAME and digest.startswith("sha256:") and _url_ok(a["browser_download_url"]):
+            return {"version": ver, "url": a["browser_download_url"], "sha256": digest[7:].lower()}
+    return None
+
+
+def download_update(upd):
+    """Скачать установщик новой версии и проверить контрольную сумму."""
+    setup = Path(tempfile.mkdtemp(prefix="aream2-update-")) / SETUP_NAME
+    _download(upd["url"], setup)
+    if _sha256(setup) != upd["sha256"]:
+        setup.unlink(missing_ok=True)
+        raise RuntimeError("Контрольная сумма обновления не совпала")
+    return setup
+
+
+def start_installer(setup: Path, app_dir: Path):
+    """Тихая установка поверх; установщик сам перезапустит лаунчер."""
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+    subprocess.Popen([str(setup), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+                      f"/DIR={app_dir}"], env=env)
+
+
 def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
     """Привести папку сборки в соответствие с манифестом. Возвращает манифест."""
     m, local_root = load_manifest(url)
@@ -774,6 +824,7 @@ class App(ctk.CTk):
         self.set_status("Готово к запуску." if self.builds else "Нет доступных сборок (проверьте builds.json)")
         self.check_pack_update()
         threading.Thread(target=self.refresh_remote_builds, daemon=True).start()
+        threading.Thread(target=self.check_launcher_update, daemon=True).start()
         self.after(300, self.start_ping_loop)
 
     # ---------- каркас ----------
@@ -792,7 +843,9 @@ class App(ctk.CTk):
             b.pack(fill="x", padx=14, pady=3)
             self.nav[key] = b
         self.sb_acc = ctk.CTkLabel(sb, text="", font=(FONT, 11), text_color=MUTED)
-        self.sb_acc.pack(side="bottom", pady=16)
+        ctk.CTkLabel(sb, text=f"версия {APP_VERSION}", font=(FONT, 10), text_color=MUTED, height=16).pack(
+            side="bottom", pady=(0, 6))
+        self.sb_acc.pack(side="bottom", pady=(8, 0))
 
         # квадратные кнопки-ссылки: Discord и YouTube
         links = ctk.CTkFrame(sb, fg_color="transparent")
@@ -808,6 +861,46 @@ class App(ctk.CTk):
             ctk.CTkButton(links, text="" if img else text, image=img, width=50, height=50, corner_radius=8,
                           fg_color=PANEL2, hover_color="#2a2f3d",
                           command=lambda u=url: webbrowser.open(u)).pack(side="left", padx=6)
+
+        # появляется, только если на GitHub есть новая версия лаунчера
+        self.upd_btn = ctk.CTkButton(sb, height=40, corner_radius=10, font=(FONT, 13, "bold"),
+                                     fg_color=ACCENT, hover_color=ACCENT_H, text_color="#06210f")
+
+    # ---------- обновление самого лаунчера ----------
+    def check_launcher_update(self):
+        try:
+            upd = find_update()
+        except Exception:
+            return                       # нет связи с GitHub — просто играем на текущей версии
+        if upd:
+            self.ui(lambda: self.show_update(upd))
+
+    def show_update(self, upd):
+        self.upd_btn.configure(text=f"⬆  Обновить до {upd['version']}", command=lambda: self.do_update(upd))
+        self.upd_btn.pack(side="bottom", fill="x", padx=14, pady=(0, 10))
+
+    def do_update(self, upd):
+        app_dir = installed_dir()
+        if not app_dir:                  # портативная версия: только ссылка на скачивание
+            return webbrowser.open(RELEASES_PAGE)
+        if self.busy:
+            return messagebox.showinfo("Обновление", "Сначала закройте игру.")
+        self.busy = True
+        self.upd_btn.configure(state="disabled", text="Скачивание…")
+        self.play_btn.configure(state="disabled")
+
+        def work():
+            try:
+                setup = download_update(upd)
+                self.ui(lambda: (start_installer(setup, app_dir), self.destroy()))
+            except Exception as e:
+                def fail(msg=str(e)):
+                    self.busy = False
+                    self.play_btn.configure(state="normal")
+                    self.upd_btn.configure(state="normal", text=f"⬆  Обновить до {upd['version']}")
+                    messagebox.showerror("Обновление", msg)
+                self.ui(fail)
+        threading.Thread(target=work, daemon=True).start()
 
     def on_window_configure(self, e):
         if e.widget is not self:
