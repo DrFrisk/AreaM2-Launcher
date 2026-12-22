@@ -411,6 +411,25 @@ def local_pack_version(game_dir: Path):
         return None
 
 
+def _download(url, part: Path, attempts=6):
+    """Скачать в part. При обрыве связи повторяет и докачивает с места обрыва."""
+    part.unlink(missing_ok=True)
+    for n in range(1, attempts + 1):
+        have = part.stat().st_size if part.exists() else 0
+        headers = {"Range": f"bytes={have}-", "Accept-Encoding": "identity"} if have else {}
+        try:
+            with requests.get(url, stream=True, timeout=30, headers=headers) as r:
+                r.raise_for_status()
+                with open(part, "ab" if have and r.status_code == 206 else "wb") as out:
+                    for chunk in r.iter_content(1 << 16):
+                        out.write(chunk)
+            return
+        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
+            if n == attempts:
+                raise
+            time.sleep(min(2 * n, 10))
+
+
 def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
     """Привести папку сборки в соответствие с манифестом. Возвращает манифест."""
     m, local_root = load_manifest(url)
@@ -438,11 +457,7 @@ def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
         if src:
             if not _url_ok(src):
                 raise ValueError(f"Небезопасная ссылка для {rel}")
-            with requests.get(src, stream=True, timeout=30) as r:
-                r.raise_for_status()
-                with open(part, "wb") as out:
-                    for chunk in r.iter_content(1 << 16):
-                        out.write(chunk)
+            _download(src, part)
         elif local_root is not None:                       # локальная сборка: копируем из папки манифеста
             shutil.copyfile(_safe_target(local_root, rel), part)
         else:
