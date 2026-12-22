@@ -224,7 +224,7 @@ def ping_server(addr, timeout=4):
         "max": pl.get("max", 0),
         "motd": _flatten_motd(js.get("description", "")).strip(),
         "ping": ms,
-        "version": js.get("version", {}).get("name", ""),
+        "version": _flatten_motd(js.get("version", {}).get("name", "")).strip(),
     }
 
 
@@ -1158,7 +1158,7 @@ class App(ctk.CTk):
 
     def show_ping(self, info, err=""):
         if info:
-            self.srv_dot.configure(text_color=ACCENT)
+            self.srv_dot.configure(text_color=RED if "Offline" in info["version"] else ACCENT)
             self.srv_online.configure(text=f"{info['online']} / {info['max']}")
             self.srv_motd.configure(text=info["motd"] or " ")
             self.srv_ping.configure(text=f"Пинг {info['ping']} мс  ·  {info['version']}")
