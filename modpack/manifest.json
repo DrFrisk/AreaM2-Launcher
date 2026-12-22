@@ -1,6 +1,6 @@
 {
   "name": "Участок M2 | SCP RP",
-  "pack_version": "1.0.1",
+  "pack_version": "1.0.2",
   "minecraft": "1.21.1",
   "loader": "neoforge",
   "files": [
@@ -55,6 +55,11 @@
       "size": 7279276
     },
     {
+      "path": "mods/lexiconfig-neoforge-1.4.22-novel.jar",
+      "sha256": "ddd7faf4cf9de2cff58afa5d80762d7db7fbc93951518e4cd714074620b8f54f",
+      "size": 65318
+    },
+    {
       "path": "mods/morph-0_1_4-fixed.jar",
       "sha256": "a27b2ed15839b5e6ee5a32ce6596b68a217c85449370eb6ccd008f5264fd5ce8",
       "size": 1635254
@@ -80,6 +85,11 @@
       "size": 31787055
     },
     {
+      "path": "mods/simpleradio-neoforge-1.21.1-4.6.7.10.jar",
+      "sha256": "67ff8db0863bec51d40e560a20506b27f8a106b4d97a66164018d24de07a7116",
+      "size": 1055815
+    },
+    {
       "path": "mods/skyblocks-1.0.0+1.21.1-neoforge.jar",
       "sha256": "271a9055c923a2022875a61604cf0fffcafc77b41fe10e18b26ee4000508714a",
       "size": 72476
@@ -90,9 +100,9 @@
       "size": 41662881
     },
     {
-      "path": "mods/voicechat-neoforge-1.21.1-2.6.27.jar",
-      "sha256": "ca517aa9062b916a446a5424c643176ca845b95add682aca980efe298b2b44df",
-      "size": 4936802
+      "path": "mods/voicechat-neoforge-1.21.1-2.6.28.jar",
+      "sha256": "319791595a51cc2d2b228cf7990532e563b364aae6536d8252399538924057ba",
+      "size": 4936883
     }
   ],
   "base_url": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack"

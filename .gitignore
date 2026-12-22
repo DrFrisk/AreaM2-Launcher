@@ -6,3 +6,4 @@ dist/
 *.part
 .pack_state.json
 .simple_mc_launcher*.json
+game/
