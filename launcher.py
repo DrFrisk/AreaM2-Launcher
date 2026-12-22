@@ -48,7 +48,7 @@ MUTED = "#8b91a3"
 RED = "#ef5b5b"
 FONT = "Segoe UI"
 
-APP_VERSION = "1.0.3"               # версия лаунчера (тег релиза: v<версия>)
+APP_VERSION = "1.0.4"               # версия лаунчера (тег релиза: v<версия>)
 UPDATE_API = "https://api.github.com/repos/DrFrisk/AreaM2-Launcher/releases/latest"
 RELEASES_PAGE = "https://github.com/DrFrisk/AreaM2-Launcher/releases/latest"
 SETUP_NAME = "AreaM2Setup.exe"
@@ -459,6 +459,10 @@ def _download(url, part: Path, attempts=6):
             time.sleep(min(2 * n, 10))
 
 
+def instance_name(b):
+    return "".join(c if c.isalnum() or c in "-_" else "_" for c in (b.get("id") or b["name"]))
+
+
 def version_tuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
 
@@ -493,6 +497,94 @@ def start_installer(setup: Path, app_dir: Path):
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     subprocess.Popen([str(setup), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
                       f"/DIR={app_dir}"], env=env)
+
+
+# ---------- удаление лаунчера ----------
+SHARED_DIRS = ("assets", "libraries", "runtime", "versions", "installers", "launcher_profiles.json")
+PLAYER_DATA = ("saves", "screenshots")
+
+
+def note_game_dir(cfg, mc_dir):
+    """До первой установки запомнить, какие общие папки создаст именно лаунчер (чтобы потом удалить только их)."""
+    mc = Path(mc_dir)
+    dirs = cfg.setdefault("game_dirs", [])
+    if str(mc) not in dirs:
+        dirs.append(str(mc))
+    made = cfg.setdefault("created", {}).setdefault(str(mc), [])
+    made += [n for n in SHARED_DIRS if n not in made and not (mc / n).exists()]
+
+
+def uninstall_targets(cfg, builds):
+    """Что удалить из папок игры. Чужое (другие сборки, файлы официального лаунчера) не трогаем."""
+    app_dir = installed_dir()
+    vanilla = Path(mll.utils.get_minecraft_directory()).resolve()
+    own = (app_dir / "game").resolve() if app_dir else None
+    dirs = {Path(d).resolve() for d in [cfg.get("dir"), str(vanilla), *cfg.get("game_dirs", [])] if d}
+    if own:
+        dirs.add(own)
+    created = {str(Path(k).resolve()): v for k, v in cfg.get("created", {}).items()}
+    out = []
+    for mc in sorted(dirs):
+        if mc == own:                                    # папка целиком принадлежит лаунчеру
+            out.append(mc)
+            continue
+        mine = [b for b in builds if (mc / "instances" / instance_name(b)).exists()]
+        for b in mine:                                   # только там, где есть наша сборка
+            out.append(mc / "instances" / instance_name(b))
+            if b.get("loader") == "neoforge" and b.get("loader_version"):
+                nf = b["loader_version"]
+                out += [mc / "versions" / f"neoforge-{nf}", mc / "installers" / f"neoforge-{nf}-installer.jar"]
+        if mine:
+            out.append(mc / "authlib-injector.jar")
+        if mc != vanilla:                                # в общей .minecraft библиотеки нужны и другим
+            out += [mc / n for n in created.get(str(mc), [])]
+    return [p for p in out if p.exists()]
+
+
+def _rmtree(path: Path, keep_player_data: bool):
+    """Удалить файл/папку. Ссылки и junction не обходим. Миры и скриншоты при желании остаются."""
+    if path.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(path)):
+        path.unlink() if path.is_symlink() else os.rmdir(path)
+        return
+    if path.is_file():
+        path.unlink()
+        return
+    for child in list(path.iterdir()):
+        if keep_player_data and child.name in PLAYER_DATA and child.is_dir() and any(child.iterdir()):
+            continue
+        _rmtree(child, keep_player_data)
+    if not any(path.iterdir()):
+        path.rmdir()
+
+
+def remove_data(targets, keep_player_data):
+    """-> список того, что удалить не вышло."""
+    failed = []
+    for t in targets:
+        try:
+            if t.exists():
+                _rmtree(t, keep_player_data)
+        except OSError as e:
+            failed.append(f"{t}: {e.strerror}")
+    for f in (CONFIG, BUILDS_CACHE):
+        f.unlink(missing_ok=True)
+    for d in Path(tempfile.gettempdir()).glob("aream2-update-*"):
+        shutil.rmtree(d, ignore_errors=True)
+    return failed
+
+
+def remove_program():
+    """Удалить сам лаунчер после его закрытия (установленный — через деинсталлятор, портативный — файл .exe)."""
+    app_dir = installed_dir()
+    if app_dir:
+        action = f'"{app_dir / "unins000.exe"}" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+    elif getattr(sys, "frozen", False):
+        action = f'del /f /q "{Path(sys.executable).resolve()}"'
+    else:
+        return                                           # запуск из исходников: код не удаляем
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+    subprocess.Popen(f'cmd /s /c "ping 127.0.0.1 -n 5 >nul & {action}"', env=env, cwd=tempfile.gettempdir(),
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
@@ -832,8 +924,14 @@ class App(ctk.CTk):
         sb = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=0, width=210)
         sb.grid(row=0, column=0, sticky="nsw")
         sb.grid_propagate(False)
-        ctk.CTkLabel(sb, text="⛏  MINECRAFT", font=(FONT, 20, "bold"), text_color=ACCENT).pack(pady=(28, 2))
-        ctk.CTkLabel(sb, text="LAUNCHER", font=(FONT, 11), text_color=MUTED).pack(pady=(0, 28))
+        try:
+            logo = Image.open(ASSETS_DIR / "scp.png")
+            self.logo_img = ctk.CTkImage(light_image=logo, dark_image=logo, size=(56, 56))
+            ctk.CTkLabel(sb, text="", image=self.logo_img).pack(pady=(22, 6))
+        except Exception:
+            pass
+        ctk.CTkLabel(sb, text="КУБС-М2 SCP RP", font=(FONT, 18, "bold"), text_color=ACCENT).pack(pady=(0, 2))
+        ctk.CTkLabel(sb, text="LAUNCHER", font=(FONT, 11), text_color=MUTED).pack(pady=(0, 18))
         self.nav = {}
         for key, label in (("play", "▶   Играть"), ("accounts", "☻   Аккаунты"),
                            ("launcher", "☰   Лаунчер")):
@@ -1055,6 +1153,9 @@ class App(ctk.CTk):
                       progress_color=ACCENT, command=self.on_rot_toggle).grid(row=5, column=0, sticky="w", padx=22, pady=(0, 14))
         ctk.CTkButton(c, text="Сохранить", width=130, height=38, fg_color=ACCENT, hover_color=ACCENT_H,
                       text_color="#06210f", command=self.save_misc).grid(row=6, column=0, sticky="w", padx=22, pady=(0, 18))
+        ctk.CTkButton(c, text="Uninstall", width=130, height=38, fg_color=PANEL2, hover_color=RED,
+                      text_color=TEXT, command=self.ask_uninstall).grid(row=6, column=0, columnspan=2,
+                                                                        sticky="e", padx=22, pady=(0, 18))
 
     # ======================================================================
     #  Логика: аккаунты
@@ -1233,6 +1334,47 @@ class App(ctk.CTk):
         self.ram_lbl.configure(text=f"{v} ГБ (рекомендовано сборкой: {rec})")
         save_config(self.cfg)
 
+    def ask_uninstall(self):
+        if self.busy:
+            return messagebox.showinfo("Удаление", "Сначала закройте игру или дождитесь конца загрузки.")
+        targets = uninstall_targets(self.cfg, self.builds)
+        win = ctk.CTkToplevel(self, fg_color=BG)
+        win.title("Удалить лаунчер")
+        win.geometry("580x430")
+        win.transient(self)
+        win.after(100, win.grab_set)
+        ctk.CTkLabel(win, text="Будет удалено без возможности восстановления:", font=(FONT, 15, "bold")).pack(
+            anchor="w", padx=22, pady=(18, 8))
+        lines = []
+        if installed_dir():
+            lines.append(f"Программа и ярлыки: {installed_dir()}")
+        elif getattr(sys, "frozen", False):
+            lines.append(f"Файл лаунчера: {sys.executable}")
+        lines.append("Настройки лаунчера и сохранённые аккаунты")
+        lines += [str(t) for t in targets]
+        box = ctk.CTkTextbox(win, fg_color=PANEL, font=(FONT, 12), wrap="char")
+        box.insert("1.0", "\n\n".join(lines))
+        box.configure(state="disabled")
+        box.pack(fill="both", expand=True, padx=22)
+        keep = ctk.BooleanVar(value=True)
+        ctk.CTkCheckBox(win, text="Оставить мои миры и скриншоты", variable=keep, fg_color=ACCENT,
+                        hover_color=ACCENT_H).pack(anchor="w", padx=22, pady=12)
+        row = ctk.CTkFrame(win, fg_color="transparent")
+        row.pack(fill="x", padx=22, pady=(0, 18))
+        ctk.CTkButton(row, text="Отмена", width=120, fg_color=PANEL2, hover_color="#2a2f3d",
+                      command=win.destroy).pack(side="right")
+        ctk.CTkButton(row, text="Удалить", width=120, fg_color=RED, hover_color="#c94444",
+                      command=lambda: self.do_uninstall(targets, keep.get())).pack(side="right", padx=10)
+
+    def do_uninstall(self, targets, keep):
+        self.busy = True
+        self.backdrop.token += 1
+        failed = remove_data(targets, keep)
+        if failed:
+            messagebox.showwarning("Удаление", "Не удалось удалить:\n" + "\n".join(failed[:8]))
+        remove_program()
+        self.destroy()
+
     def on_rot_toggle(self):
         self.cfg["bg_rotate"] = self.rot_var.get()
         save_config(self.cfg)
@@ -1246,8 +1388,7 @@ class App(ctk.CTk):
             self.save_misc()
 
     def instance_dir(self, b):
-        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in (b.get("id") or b["name"]))
-        return Path(self.cfg["dir"]) / "instances" / safe
+        return Path(self.cfg["dir"]) / "instances" / instance_name(b)
 
     # ======================================================================
     #  Сервер: карточка и пинг
@@ -1321,6 +1462,8 @@ class App(ctk.CTk):
     def run_game(self, acc, b):
         mc_dir = self.cfg["dir"]
         try:
+            note_game_dir(self.cfg, mc_dir)
+            save_config(self.cfg)
             Path(mc_dir).mkdir(parents=True, exist_ok=True)
             cb = {
                 "setStatus": lambda t: self.ui(lambda: self.set_status(t)),
