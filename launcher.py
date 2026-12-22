@@ -48,10 +48,11 @@ MUTED = "#8b91a3"
 RED = "#ef5b5b"
 FONT = "Segoe UI"
 
-APP_VERSION = "1.0.5"               # версия лаунчера (тег релиза: v<версия>)
+APP_VERSION = "1.0.6"               # версия лаунчера (тег релиза: v<версия>)
 UPDATE_API = "https://api.github.com/repos/DrFrisk/AreaM2-Launcher/releases/latest"
 RELEASES_PAGE = "https://github.com/DrFrisk/AreaM2-Launcher/releases/latest"
 SETUP_NAME = "AreaM2Setup.exe"
+PORTABLE_NAME = "AreaM2Launcher.exe"
 MAIN_SERVER = "AreaM2.exaroton.me"   # основной сервер (используется, если в сборке сервер не указан)
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 LINKS = [                            # кнопки в левой панели: (иконка в assets/, подпись, ссылка)
@@ -468,6 +469,11 @@ def version_tuple(v):
     return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
 
 
+def update_asset():
+    """Какой файл релиза подходит этой копии лаунчера."""
+    return SETUP_NAME if installed_dir() or not getattr(sys, "frozen", False) else PORTABLE_NAME
+
+
 def find_update():
     """Новый релиз лаунчера на GitHub -> dict(version, url, sha256) или None."""
     r = requests.get(UPDATE_API, timeout=10, headers={"Accept": "application/vnd.github+json"})
@@ -478,14 +484,14 @@ def find_update():
         return None
     for a in rel.get("assets", []):
         digest = a.get("digest") or ""
-        if a.get("name") == SETUP_NAME and digest.startswith("sha256:") and _url_ok(a["browser_download_url"]):
+        if a.get("name") == update_asset() and digest.startswith("sha256:") and _url_ok(a["browser_download_url"]):
             return {"version": ver, "url": a["browser_download_url"], "sha256": digest[7:].lower()}
     return None
 
 
 def download_update(upd):
-    """Скачать установщик новой версии и проверить контрольную сумму."""
-    setup = Path(tempfile.mkdtemp(prefix="aream2-update-")) / SETUP_NAME
+    """Скачать файл новой версии и проверить контрольную сумму."""
+    setup = Path(tempfile.mkdtemp(prefix="aream2-update-")) / update_asset()
     _download(upd["url"], setup)
     if _sha256(setup) != upd["sha256"]:
         setup.unlink(missing_ok=True)
@@ -586,6 +592,31 @@ def remove_program():
     env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
     subprocess.Popen(f'cmd /s /c "ping 127.0.0.1 -n 5 >nul & {action}"', env=env, cwd=tempfile.gettempdir(),
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def replace_portable(new: Path, exe: Path):
+    """Подменить запущенный .exe новым (переименовать работающий файл Windows разрешает) и запустить его."""
+    old = exe.with_name(exe.stem + ".old.exe")
+    old.unlink(missing_ok=True)
+    staged = exe.with_name(exe.stem + ".new.exe")
+    shutil.move(str(new), staged)
+    exe.rename(old)
+    try:
+        staged.rename(exe)
+    except OSError:
+        old.rename(exe)
+        raise
+    env = dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1")
+    subprocess.Popen([str(exe)], env=env, cwd=str(exe.parent))
+
+
+def cleanup_old_exe():
+    if getattr(sys, "frozen", False) and not installed_dir():
+        exe = Path(sys.executable).resolve()
+        try:
+            exe.with_name(exe.stem + ".old.exe").unlink(missing_ok=True)
+        except OSError:
+            pass                                  # старый процесс ещё закрывается — удалим в следующий раз
 
 
 def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
@@ -999,38 +1030,57 @@ class App(ctk.CTk):
 
     # ---------- обновление самого лаунчера ----------
     def check_launcher_update(self):
+        time.sleep(1)
+        cleanup_old_exe()
         try:
             upd = find_update()
         except Exception:
             return                       # нет связи с GitHub — просто играем на текущей версии
         if upd:
-            self.ui(lambda: self.show_update(upd))
+            self.ui(lambda: self.on_update_found(upd))
 
-    def show_update(self, upd):
+    def on_update_found(self, upd):
         self.upd_btn.configure(text=f"⬆  Обновить до {upd['version']}", command=lambda: self.do_update(upd))
         self.upd_btn.pack(side="bottom", fill="x", padx=14, pady=(0, 10))
+        # ставим сами. Не мешаем запущенной игре и не повторяем по кругу неудавшуюся версию
+        if getattr(sys, "frozen", False) and not self.busy and self.cfg.get("update_tried") != upd["version"]:
+            self.cfg["update_tried"] = upd["version"]
+            save_config(self.cfg)
+            self.do_update(upd)
 
     def do_update(self, upd):
-        app_dir = installed_dir()
-        if not app_dir:                  # портативная версия: только ссылка на скачивание
+        if not getattr(sys, "frozen", False):        # запуск из исходников
             return webbrowser.open(RELEASES_PAGE)
         if self.busy:
             return messagebox.showinfo("Обновление", "Сначала закройте игру.")
+        app_dir = installed_dir()
         self.busy = True
-        self.upd_btn.configure(state="disabled", text="Скачивание…")
+        self.upd_btn.configure(state="disabled", text="Обновление…")
         self.play_btn.configure(state="disabled")
+        self.set_status(f"Обновляю лаунчер до {upd['version']}, он сам перезапустится…")
+
+        def failed(msg):
+            self.busy = False
+            self.play_btn.configure(state="normal")
+            self.upd_btn.configure(state="normal", text=f"⬆  Обновить до {upd['version']}")
+            self.set_status(f"Не удалось обновить лаунчер: {msg}")
+
+        def apply(new):
+            try:
+                if app_dir:
+                    start_installer(new, app_dir)
+                else:
+                    replace_portable(new, Path(sys.executable).resolve())
+                self.destroy()
+            except Exception as e:
+                failed(str(e))
 
         def work():
             try:
-                setup = download_update(upd)
-                self.ui(lambda: (start_installer(setup, app_dir), self.destroy()))
+                new = download_update(upd)
+                self.ui(lambda: apply(new))
             except Exception as e:
-                def fail(msg=str(e)):
-                    self.busy = False
-                    self.play_btn.configure(state="normal")
-                    self.upd_btn.configure(state="normal", text=f"⬆  Обновить до {upd['version']}")
-                    messagebox.showerror("Обновление", msg)
-                self.ui(fail)
+                self.ui(lambda msg=str(e): failed(msg))
         threading.Thread(target=work, daemon=True).start()
 
     def on_window_configure(self, e):
