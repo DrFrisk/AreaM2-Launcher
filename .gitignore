@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.log
+*.part
+.pack_state.json
+.simple_mc_launcher*.json

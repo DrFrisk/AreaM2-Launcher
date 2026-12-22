@@ -1,0 +1,99 @@
+{
+  "name": "Участок M2 | SCP RP",
+  "pack_version": "1.0.1",
+  "minecraft": "1.21.1",
+  "loader": "neoforge",
+  "files": [
+    {
+      "path": "mods/[1.21.1] SecurityCraft v1.10.2.1.jar",
+      "sha256": "75ac9e73c60caf58df7069f167dbacc00a640e1418207dff654f56a5fdb5f229",
+      "size": 5193371
+    },
+    {
+      "path": "mods/architectury-13.0.11-neoforge.jar",
+      "sha256": "9cc92f2c09533fc5482c60f993bd891c655a0e32b637037cdcb7c2b23adedeeb",
+      "size": 584734
+    },
+    {
+      "path": "mods/copycats-3.0.9+mc.1.21.1-neoforge.jar",
+      "sha256": "d1efdd8688af6603dff9425299ac4547ef56a7d5cfee757716ead7853276694e",
+      "size": 1799381
+    },
+    {
+      "path": "mods/corpse-neoforge-1.21.1-1.1.22.jar",
+      "sha256": "3733d86452b9ac572e924c2946e15e6b7052cc8fc990911f1c79b36ac3651b9f",
+      "size": 256780
+    },
+    {
+      "path": "mods/create-1.21.1-6.0.10.jar",
+      "sha256": "ef87fe5709f1ba1f5b8bb20a2925b5afb4669e178fd6d8bf10c167759eefe37a",
+      "size": 19123767
+    },
+    {
+      "path": "mods/curios-neoforge-9.5.1+1.21.1.jar",
+      "sha256": "a45df2125c26219974aba7507ffc9afe7b83acc941a386af3faacb1cc0056fde",
+      "size": 410690
+    },
+    {
+      "path": "mods/emotecraft-for-MC1.21.1-2.4.12-neoforge.jar",
+      "sha256": "8cff63e900acd55bb39d41978cc2a70a974e326e2038c30ff20ccfde4c953a43",
+      "size": 861829
+    },
+    {
+      "path": "mods/geckolib-neoforge-1.21.1-4.9.3.jar",
+      "sha256": "20a1995e4074f387ff549e2c57ea79dd7d41ee83c6afb9dd6a6e840e592d1c47",
+      "size": 634531
+    },
+    {
+      "path": "mods/kitsystem-1.0-SNAPSHOT.jar",
+      "sha256": "d40d58676439db0db395d0e20172656eae0610b8ce4430d750c4629ec75d1e2b",
+      "size": 24958
+    },
+    {
+      "path": "mods/kotlinforforge-5.12.0-all.jar",
+      "sha256": "095aed94f21b4e55895b21ea957750ae3ab829fbcfc6d3c66a3489f5f1128d46",
+      "size": 7279276
+    },
+    {
+      "path": "mods/morph-0_1_4-fixed.jar",
+      "sha256": "a27b2ed15839b5e6ee5a32ce6596b68a217c85449370eb6ccd008f5264fd5ce8",
+      "size": 1635254
+    },
+    {
+      "path": "mods/Quick Skin - NeoForge - 1.21.1-3.0.0.jar",
+      "sha256": "2ca3316a9fff4c9ba410fb3935e7a8def40b8328a510352fb36df08b2f61cf2a",
+      "size": 5362066
+    },
+    {
+      "path": "mods/rpname-1.0.0.jar",
+      "sha256": "57e119cfa6324b0c0572b23179396ecde73f185a0cfcebf18faed40bfcbc99cb",
+      "size": 17029
+    },
+    {
+      "path": "mods/SCP Foundation Requisites 4.0.jar",
+      "sha256": "7e7f58ac323fd557f82009dee02161d51fa348f5b1d71034b5162a09f6633f0e",
+      "size": 79745202
+    },
+    {
+      "path": "mods/scp_ultimate-1.2.2-neoforge-1.21.1.jar",
+      "sha256": "8ef19420c96aa3fbae987f25890d65b1c05e1274823679cc8248326d2e2992e7",
+      "size": 31787055
+    },
+    {
+      "path": "mods/skyblocks-1.0.0+1.21.1-neoforge.jar",
+      "sha256": "271a9055c923a2022875a61604cf0fffcafc77b41fe10e18b26ee4000508714a",
+      "size": 72476
+    },
+    {
+      "path": "mods/superbwarfare-0.8.9.1-final-mc1.21.1-5b92ebe1.jar",
+      "sha256": "d6deeeac1f17c087b0561bd224aabc8c6d450d98cbb2a273306300a30c7e0ecf",
+      "size": 41662881
+    },
+    {
+      "path": "mods/voicechat-neoforge-1.21.1-2.6.27.jar",
+      "sha256": "ca517aa9062b916a446a5424c643176ca845b95add682aca980efe298b2b44df",
+      "size": 4936802
+    }
+  ],
+  "base_url": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack"
+}

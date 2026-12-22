@@ -1,0 +1,65 @@
+# Лаунчер «Участок M2 | SCP RP»
+
+Лаунчер Minecraft Java для сервера `AreaM2.exaroton.me`: Minecraft 1.21.1 + NeoForge, сборка модов ставится и обновляется автоматически.
+
+## Запуск (для игроков)
+
+Нужен Python 3.11+. Java отдельно ставить не нужно: лаунчер скачивает её сам.
+
+```
+pip install -r requirements.txt
+python launcher.py
+```
+
+Дальше: выбрать аккаунт → «ИГРАТЬ». При первом запуске скачиваются Minecraft, NeoForge и моды, при следующих — только изменившиеся файлы.
+
+## Что где лежит
+
+| Путь | Назначение |
+|---|---|
+| `launcher.py` | сам лаунчер |
+| `builds.json` | список сборок, которые разрешено выбирать игроку |
+| `modpack/` | моды сборки и `manifest.json` (список файлов с контрольными суммами) |
+| `make_manifest.py` | генератор `manifest.json` |
+| `backgrounds/` | фоновые картинки (слайдшоу), можно добавлять свои |
+| `assets/` | значки Discord и YouTube |
+
+## Как выпустить обновление сборки
+
+1. Измените файлы в `modpack/mods/` (добавьте, замените или удалите моды), при необходимости `modpack/config/`.
+2. Пересоберите манифест, увеличив версию:
+
+   ```
+   python make_manifest.py modpack --version 1.0.2 --minecraft 1.21.1 --loader neoforge --name "Участок M2 | SCP RP" --keep-player-configs --base-url https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack
+   ```
+
+3. Сделайте commit и push. При следующем запуске лаунчер игрока увидит новую версию, докачает изменения и удалит убранные моды.
+
+`--keep-player-configs`: файлы из `config/` не перезаписываются, если они уже есть у игрока.
+
+GitHub не принимает файлы больше 100 МБ, а файлы больше 50 МБ вызывают предупреждение. Большие моды можно выложить в Releases и указать ссылку в поле `url` записи файла.
+
+## Как добавить сборку
+
+Правится `builds.json`:
+
+```json
+{
+  "remote": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/builds.json",
+  "builds": [{
+    "id": "m2-scp-rp", "name": "Участок M2 | SCP RP",
+    "minecraft": "1.21.1", "loader": "neoforge", "loader_version": "21.1.268",
+    "ram": 6, "server": "AreaM2.exaroton.me", "manifest": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack/manifest.json"
+  }]
+}
+```
+
+`loader`: `vanilla`, `fabric` или `neoforge`. В `manifest` можно указать путь к файлу или ссылку `https://…/manifest.json`. Если заполнить `remote` ссылкой на `builds.json` в репозитории, список сборок будет браться оттуда.
+
+## Вход
+
+Офлайн (ник), Microsoft и Ely.by. Для входа через Microsoft нужен Client ID приложения Azure (подробности на странице «Аккаунты»).
+
+## Безопасность
+
+Любой, кто может записывать в этот репозиторий, может выдать игрокам произвольные файлы вместо модов. Включите двухфакторную защиту на аккаунте GitHub и ограничьте число людей с доступом.

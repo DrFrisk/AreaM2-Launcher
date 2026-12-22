@@ -1,0 +1,15 @@
+{
+  "remote": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/builds.json",
+  "builds": [
+    {
+      "id": "m2-scp-rp",
+      "name": "Участок M2 | SCP RP",
+      "minecraft": "1.21.1",
+      "loader": "neoforge",
+      "loader_version": "21.1.268",
+      "ram": 6,
+      "server": "AreaM2.exaroton.me",
+      "manifest": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack/manifest.json"
+    }
+  ]
+}
