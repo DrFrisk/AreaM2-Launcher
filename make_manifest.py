@@ -69,6 +69,9 @@ def main():
     }
     if a.base_url:
         manifest["base_url"] = a.base_url.rstrip("/")
+        if "raw.githubusercontent.com/" in a.base_url:      # запасной источник: релиз `mods` (upload_mirror.py)
+            owner, repo = a.base_url.split("raw.githubusercontent.com/")[1].split("/")[:2]
+            manifest["mirror_base"] = f"https://github.com/{owner}/{repo}/releases/download/mods"
     out = Path(a.out) if a.out else root / "manifest.json"
     out.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     total = sum(f["size"] for f in files) / 1e6

@@ -48,7 +48,7 @@ MUTED = "#8b91a3"
 RED = "#ef5b5b"
 FONT = "Segoe UI"
 
-APP_VERSION = "1.0.6"               # версия лаунчера (тег релиза: v<версия>)
+APP_VERSION = "1.0.7"               # версия лаунчера (тег релиза: v<версия>)
 UPDATE_API = "https://api.github.com/repos/DrFrisk/AreaM2-Launcher/releases/latest"
 RELEASES_PAGE = "https://github.com/DrFrisk/AreaM2-Launcher/releases/latest"
 SETUP_NAME = "AreaM2Setup.exe"
@@ -442,23 +442,53 @@ def local_pack_version(game_dir: Path):
         return None
 
 
-def _download(url, part: Path, attempts=6):
-    """Скачать в part. При обрыве связи повторяет и докачивает с места обрыва."""
+SLOW_BYTES_PER_SEC = 200_000     # медленнее этого дольше SLOW_AFTER секунд — пробуем запасной источник
+SLOW_AFTER = 15
+
+
+class _TooSlow(Exception):
+    pass
+
+
+def _download(urls, part: Path, attempts=6, on_progress=None):
+    """Скачать в part. urls — адрес или список (основной, запасные). При обрыве повторяет и докачивает,
+    при обрыве или низкой скорости переходит к следующему источнику."""
+    urls = [urls] if isinstance(urls, str) else list(urls)
     part.unlink(missing_ok=True)
+    source = 0
     for n in range(1, attempts + 1):
+        url = urls[source]
         have = part.stat().st_size if part.exists() else 0
         headers = {"Range": f"bytes={have}-", "Accept-Encoding": "identity"} if have else {}
         try:
             with requests.get(url, stream=True, timeout=30, headers=headers) as r:
                 r.raise_for_status()
-                with open(part, "ab" if have and r.status_code == 206 else "wb") as out:
+                resume = bool(have) and r.status_code == 206
+                done = have if resume else 0
+                start, begin, shown = time.monotonic(), done, 0.0
+                with open(part, "ab" if resume else "wb") as out:
                     for chunk in r.iter_content(1 << 16):
                         out.write(chunk)
+                        done += len(chunk)
+                        now = time.monotonic()
+                        speed = (done - begin) / max(now - start, 0.001)
+                        if on_progress and now - shown >= 0.3:
+                            shown = now
+                            on_progress(done, speed)
+                        if source + 1 < len(urls) and now - start > SLOW_AFTER and speed < SLOW_BYTES_PER_SEC:
+                            raise _TooSlow()
             return
-        except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError):
-            if n == attempts:
+        except _TooSlow:
+            source += 1
+        except requests.RequestException as e:
+            last = n == attempts
+            missing = isinstance(e, requests.HTTPError)
+            if last:
                 raise
-            time.sleep(min(2 * n, 10))
+            source = (source + 1) % len(urls)
+            if not missing:
+                time.sleep(min(2 * n, 10))
+    raise RuntimeError(f"Не удалось скачать {part.stem}")
 
 
 def instance_name(b):
@@ -630,11 +660,16 @@ def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
     base = (m.get("base_url") or "").rstrip("/")
     files = m["files"]
     new_state = {}
+    mirror = (m.get("mirror_base") or "").rstrip("/")
+    total = sum(f.get("size", 0) for f in files) or 1
+    passed = 0
     for i, f in enumerate(files):
         rel, sha = f["path"], f["sha256"].lower()
         target = _safe_target(game_dir, rel)
         new_state[rel] = sha
-        progress(f"Сборка: {rel}", i / max(len(files), 1))
+        size, before = f.get("size", 0), passed
+        passed += size
+        progress(f"Сборка: {rel}", before / total)
         if target.exists():
             if f.get("overwrite", True) is False:      # файл игрока (конфиги) — не трогаем
                 continue
@@ -646,7 +681,13 @@ def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
         if src:
             if not _url_ok(src):
                 raise ValueError(f"Небезопасная ссылка для {rel}")
-            _download(src, part)
+            urls = [src] + ([f"{mirror}/{sha}.bin"] if mirror and _url_ok(mirror) else [])
+            name = rel.rsplit("/", 1)[-1]
+
+            def show(done, speed, name=name, size=size, before=before, n=i + 1):
+                progress(f"Скачиваю {n}/{len(files)}: {name} — {done / 1e6:.1f} из {size / 1e6:.1f} МБ, "
+                         f"{speed / 1e6:.2f} МБ/с", min((before + done) / total, 1))
+            _download(urls, part, on_progress=show)
         elif local_root is not None:                       # локальная сборка: копируем из папки манифеста
             shutil.copyfile(_safe_target(local_root, rel), part)
         else:

@@ -58,7 +58,8 @@ powershell -ExecutionPolicy Bypass -File build_exe.ps1
    python make_manifest.py modpack --version 1.0.2 --minecraft 1.21.1 --loader neoforge --name "Участок M2 | SCP RP" --keep-player-configs --base-url https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack
    ```
 
-3. Сделайте commit и push. При следующем запуске лаунчер игрока увидит новую версию, докачает изменения и удалит убранные моды.
+3. Залейте запасные копии модов: `python upload_mirror.py`.
+4. Сделайте commit и push. При следующем запуске лаунчер игрока увидит новую версию, докачает изменения и удалит убранные моды.
 
 `--keep-player-configs`: файлы из `config/` не перезаписываются, если они уже есть у игрока.
 
