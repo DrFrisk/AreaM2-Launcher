@@ -1,6 +1,6 @@
 ﻿# Сборка: портативный .exe и установщик  (запуск: powershell -ExecutionPolicy Bypass -File build_exe.ps1)
 # Нужен Inno Setup 6: winget install JRSoftware.InnoSetup
-param([string]$Version = "1.0.1")
+param([string]$Version = "1.0.2")
 Set-Location $PSScriptRoot
 $tmp = Join-Path $env:TEMP "m2build"   # короткий путь: Inno Setup не открывает пути длиннее 260 символов
 python -m venv build\venv

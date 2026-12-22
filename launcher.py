@@ -1,4 +1,4 @@
-"""Minecraft Launcher — тёмный интерфейс, сборки, онлайн сервера, настройки игры.
+"""Minecraft Launcher — тёмный интерфейс, сборки, онлайн сервера.
 
 Зависимости: pip install -r requirements.txt
 Запуск:      python launcher.py
@@ -628,49 +628,6 @@ def ensure_server(game_dir: Path, ip=MAIN_SERVER, name=SERVER_NAME):
     tmp.replace(path)
 
 
-def data_version(mc_dir, mc_ver):
-    """Номер формата данных Minecraft (для строки version в options.txt)."""
-    try:
-        import zipfile
-        with zipfile.ZipFile(Path(mc_dir) / "versions" / mc_ver / f"{mc_ver}.jar") as z:
-            return int(json.loads(z.read("version.json"))["world_version"])
-    except Exception:
-        return None
-
-
-# ======================================================================
-#  options.txt (настройки игры)
-# ======================================================================
-def read_options(path: Path):
-    opts = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            if ":" in line:
-                k, v = line.split(":", 1)
-                opts[k] = v
-    return opts
-
-
-def write_options(path: Path, updates: dict):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lines, seen = [], set()
-    if path.exists():
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            k = line.split(":", 1)[0]
-            if k in updates:
-                lines.append(f"{k}:{updates[k]}")
-                seen.add(k)
-            else:
-                lines.append(line)
-    for k, v in updates.items():
-        if k not in seen:
-            lines.append(f"{k}:{v}")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-
-# ======================================================================
-#  Приложение
-# ======================================================================
 BG_DIR = Path(__file__).resolve().parent / "backgrounds"   # сюда можно класть свои картинки
 
 
@@ -801,7 +758,7 @@ class App(ctk.CTk):
         container.grid_columnconfigure(0, weight=1)
         container.grid_rowconfigure(0, weight=1)
         for name, builder in (("play", self.build_play), ("accounts", self.build_accounts),
-                              ("game", self.build_game), ("launcher", self.build_launcher)):
+                              ("launcher", self.build_launcher)):
             f = self.backdrop.pane(container)           # страница = подложка с фоном
             f.grid(row=0, column=0, sticky="nsew")
             inner = self.backdrop.pane(f)               # внутренняя подложка с отступами
@@ -828,7 +785,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(sb, text="LAUNCHER", font=(FONT, 11), text_color=MUTED).pack(pady=(0, 28))
         self.nav = {}
         for key, label in (("play", "▶   Играть"), ("accounts", "☻   Аккаунты"),
-                           ("game", "⚙   Настройки игры"), ("launcher", "☰   Лаунчер")):
+                           ("launcher", "☰   Лаунчер")):
             b = ctk.CTkButton(sb, text=label, anchor="w", height=42, corner_radius=10,
                               font=(FONT, 14), fg_color="transparent", hover_color=PANEL2,
                               text_color=TEXT, command=lambda k=key: self.show(k))
@@ -864,8 +821,6 @@ class App(ctk.CTk):
             b.configure(fg_color=PANEL2 if k == key else "transparent")
         self.pages[key].tkraise()
         self.after(60, self.backdrop.paint_all)
-        if key == "game":
-            self.load_game_options()
 
     def card(self, parent, **kw):
         # corner_radius=0: у скруглённых углов Tk рисует сплошной фон, он испортил бы картинку позади
@@ -974,49 +929,6 @@ class App(ctk.CTk):
         self.acc_list = ctk.CTkScrollableFrame(lst, fg_color="transparent")
         self.acc_list.pack(fill="both", expand=True, padx=8, pady=8)
 
-    # ---------- страница «Настройки игры» ----------
-    def build_game(self, p):
-        self.game_sub = self.heading(p, "Настройки игры", "Записываются в options.txt выбранной сборки")
-        c = self.card(p)
-        c.pack(fill="both", expand=True)
-        c.grid_columnconfigure(1, weight=1)
-        self.g = {}
-
-        def slider(r, key, title, a, b, steps, fmt):
-            ctk.CTkLabel(c, text=title, font=(FONT, 13)).grid(row=r, column=0, sticky="w", padx=22, pady=7)
-            lbl = ctk.CTkLabel(c, text="", width=70, text_color=MUTED)
-            s = ctk.CTkSlider(c, from_=a, to=b, number_of_steps=steps, progress_color=ACCENT,
-                              button_color=ACCENT, button_hover_color=ACCENT_H,
-                              command=lambda v, l=lbl, f=fmt, k=key: (l.configure(text=f(v)), self.on_game_option(k)))
-            s.grid(row=r, column=1, sticky="ew", padx=10)
-            lbl.grid(row=r, column=2, padx=(0, 22))
-            self.g[key] = (s, lbl, fmt)
-
-        slider(0, "fov", "Угол обзора (FOV)", 30, 110, 80, lambda v: f"{int(v)}°")
-        slider(1, "renderDistance", "Дальность прорисовки", 2, 32, 30, lambda v: f"{int(v)} чанк.")
-        slider(2, "maxFps", "Лимит FPS (260 = без)", 10, 260, 25, lambda v: "∞" if v >= 260 else f"{int(v)}")
-        slider(3, "guiScale", "Масштаб интерфейса (0 = авто)", 0, 4, 4, lambda v: "авто" if v < 1 else f"{int(v)}")
-        slider(4, "gamma", "Яркость", 0, 1, 20, lambda v: f"{int(v*100)}%")
-        slider(5, "soundCategory_master", "Громкость", 0, 1, 20, lambda v: f"{int(v*100)}%")
-        slider(6, "soundCategory_music", "Музыка", 0, 1, 20, lambda v: f"{int(v*100)}%")
-
-        sw = ctk.CTkFrame(c, fg_color="transparent")
-        sw.grid(row=7, column=0, columnspan=3, sticky="w", padx=22, pady=(10, 4))
-        self.g_full = ctk.BooleanVar()
-        self.g_vsync = ctk.BooleanVar()
-        ctk.CTkSwitch(sw, text="Полный экран", variable=self.g_full, progress_color=ACCENT,
-                      command=lambda: self.on_game_option("fullscreen")).pack(side="left", padx=(0, 28))
-        ctk.CTkSwitch(sw, text="Вертикальная синхр.", variable=self.g_vsync, progress_color=ACCENT,
-                      command=lambda: self.on_game_option("enableVsync")).pack(side="left", padx=(0, 28))
-        ctk.CTkLabel(sw, text="Язык").pack(side="left", padx=(0, 8))
-        self.g_lang = ctk.CTkOptionMenu(sw, values=["ru_ru", "en_us", "uk_ua", "de_de", "fr_fr", "es_es"],
-                                        fg_color=PANEL2, button_color=PANEL2, width=110,
-                                        command=lambda v: self.on_game_option("lang"))
-        self.g_lang.pack(side="left")
-        ctk.CTkLabel(c, text="✓ Сохраняется сразу. Применится при следующем запуске игры.",
-                     font=(FONT, 12), text_color=ACCENT).grid(
-            row=8, column=0, columnspan=3, sticky="w", padx=22, pady=(16, 18))
-
     # ---------- страница «Лаунчер» ----------
     def build_launcher(self, p):
         self.heading(p, "Лаунчер", "Общие параметры")
@@ -1118,7 +1030,7 @@ class App(ctk.CTk):
                 acc = ms_login(cid)
                 self.ui(lambda: (self.put_account(acc), self.set_status(f"Вход выполнен: {acc['name']}")))
             except Exception as e:
-                self.ui(lambda: (self.set_status("Ошибка входа"), messagebox.showerror("Microsoft", str(e))))
+                self.ui(lambda e=e: (self.set_status("Ошибка входа"), messagebox.showerror("Microsoft", str(e))))
         threading.Thread(target=work, daemon=True).start()
 
     def add_elyby(self):
@@ -1147,7 +1059,7 @@ class App(ctk.CTk):
                     acc = ely_login(user, pwd)
                     self.ui(lambda: (self.put_account(acc), win.destroy()))
                 except Exception as e:
-                    self.ui(lambda: (msg.configure(text=str(e), text_color=RED), btn.configure(state="normal")))
+                    self.ui(lambda e=e: (msg.configure(text=str(e), text_color=RED), btn.configure(state="normal")))
             threading.Thread(target=work, daemon=True).start()
 
         btn = ctk.CTkButton(win, text="Войти", height=38, fg_color=ACCENT, hover_color=ACCENT_H,
@@ -1210,7 +1122,7 @@ class App(ctk.CTk):
                 else:
                     self.ui(lambda: self.set_status(f"Сборка актуальна ({remote})."))
             except Exception as e:
-                self.ui(lambda: self.set_status(f"Не удалось проверить обновление: {e}"))
+                self.ui(lambda e=e: self.set_status(f"Не удалось проверить обновление: {e}"))
         threading.Thread(target=work, daemon=True).start()
 
     def save_misc(self):
@@ -1289,77 +1201,6 @@ class App(ctk.CTk):
     # ======================================================================
     #  Настройки игры (options.txt)
     # ======================================================================
-    def options_path(self):
-        return self.instance_dir(self.active) / "options.txt"
-
-    def load_game_options(self):
-        self.game_sub.configure(
-            text=f"Сборка: {self.active['name']}")
-        o = read_options(self.options_path())
-        o.update(self.cfg.get("pending_options", {}).get(self.build_key(self.active), {}))
-
-        def f(key, default):
-            try:
-                return float(o.get(key, default))
-            except ValueError:
-                return float(default)
-
-        vals = {
-            "fov": 70 + f("fov", 0) * 40,
-            "renderDistance": f("renderDistance", 12),
-            "maxFps": f("maxFps", 120),
-            "guiScale": f("guiScale", 0),
-            "gamma": min(f("gamma", 0.5), 1),
-            "soundCategory_master": f("soundCategory_master", 1),
-            "soundCategory_music": f("soundCategory_music", 1),
-        }
-        for k, v in vals.items():
-            s, lbl, fmt = self.g[k]
-            s.set(v)
-            lbl.configure(text=fmt(v))
-        self.g_full.set(o.get("fullscreen", "false") == "true")
-        self.g_vsync.set(o.get("enableVsync", "true") == "true")
-        self.g_lang.set(o.get("lang", "ru_ru"))
-
-    @staticmethod
-    def build_key(b):
-        return b.get("id") or b["name"]
-
-    def on_game_option(self, key):
-        """Запомнить изменение; в options.txt оно попадёт перед запуском игры."""
-        if key == "fullscreen":
-            value = str(self.g_full.get()).lower()
-        elif key == "enableVsync":
-            value = str(self.g_vsync.get()).lower()
-        elif key == "lang":
-            value = self.g_lang.get()
-        else:
-            v = self.g[key][0].get()
-            if key == "fov":
-                value = str(round((v - 70) / 40, 3))
-            elif key in ("renderDistance", "maxFps", "guiScale"):
-                value = str(int(round(v)))
-            else:
-                value = str(round(v, 2))
-        pend = self.cfg.setdefault("pending_options", {}).setdefault(self.build_key(self.active), {})
-        pend[key] = value
-        save_config(self.cfg)
-
-    def apply_game_options(self, b, game_dir: Path, mc_dir):
-        """Перед запуском: записать то, что игрок изменил в лаунчере (правки из самой игры не трогаем)."""
-        pend = self.cfg.get("pending_options", {}).get(self.build_key(b))
-        if not pend:
-            return
-        path = game_dir / "options.txt"
-        upd = dict(pend)
-        if not path.exists():                       # без version игра считает файл очень старым
-            ver = data_version(mc_dir, b["minecraft"])
-            if ver:
-                upd = {"version": ver, **upd}
-        write_options(path, upd)
-        self.cfg["pending_options"].pop(self.build_key(b), None)
-        save_config(self.cfg)
-
     # ======================================================================
     #  Запуск
     # ======================================================================
@@ -1417,7 +1258,6 @@ class App(ctk.CTk):
             if b.get("manifest"):   # моды/конфиги сборки: GitHub или локальная папка, только изменившееся
                 sync_pack(b["manifest"], game_dir,
                           lambda t, fr: self.ui(lambda: (self.set_status(t), self.progress.set(fr))))
-            self.apply_game_options(b, game_dir, mc_dir)
             try:
                 ensure_server(game_dir)             # AreaM2 всегда есть в «Сетевой игре»
             except Exception as e:
@@ -1441,7 +1281,7 @@ class App(ctk.CTk):
             proc.wait()
             self.ui(lambda: (self.set_status(f"Игра закрыта (код {proc.returncode})."), self.deiconify()))
         except Exception as e:
-            self.ui(lambda: self.set_status(f"Ошибка: {e}"))
+            self.ui(lambda e=e: self.set_status(f"Ошибка: {e}"))
         finally:
             self.busy = False
             self.ui(lambda: (self.play_btn.configure(state="normal", text="ИГРАТЬ"), self.progress.set(0)))
