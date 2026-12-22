@@ -48,7 +48,7 @@ MUTED = "#8b91a3"
 RED = "#ef5b5b"
 FONT = "Segoe UI"
 
-APP_VERSION = "1.0.4"               # версия лаунчера (тег релиза: v<версия>)
+APP_VERSION = "1.0.5"               # версия лаунчера (тег релиза: v<версия>)
 UPDATE_API = "https://api.github.com/repos/DrFrisk/AreaM2-Launcher/releases/latest"
 RELEASES_PAGE = "https://github.com/DrFrisk/AreaM2-Launcher/releases/latest"
 SETUP_NAME = "AreaM2Setup.exe"
@@ -385,6 +385,7 @@ def auth_options(acc, cfg):
 # ======================================================================
 import hashlib
 import urllib.parse
+import zipfile
 
 STATE_FILE = ".pack_state.json"
 
@@ -651,12 +652,44 @@ def neoforge_latest(mc_ver):
     return max(vs, key=lambda v: [int(x) for x in v.split(".")[:3]])
 
 
+def neoforge_files(mc_dir, nf_ver):
+    """Файлы игры, которые установщик NeoForge готовит в конце. None, если версия ещё не описана."""
+    try:
+        meta = json.loads((Path(mc_dir) / "versions" / f"neoforge-{nf_ver}" / f"neoforge-{nf_ver}.json")
+                          .read_text(encoding="utf-8"))
+        args = meta["arguments"]["game"]
+        value = lambda key: args[args.index(key) + 1]
+        client = f"{value('--fml.mcVersion')}-{value('--fml.neoFormVersion')}"
+    except Exception:
+        return None
+    libs = Path(mc_dir) / "libraries"
+    mc = libs / "net" / "minecraft" / "client" / client
+    return [mc / f"client-{client}-srg.jar", mc / f"client-{client}-extra.jar",
+            libs / "net" / "neoforged" / "neoforge" / nf_ver / f"neoforge-{nf_ver}-client.jar"]
+
+
+def jar_ok(path: Path):
+    """Jar на месте и не обрезан."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return bool(z.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
 def ensure_neoforge(mc_ver, nf_ver, mc_dir, cb, status=lambda t: None):
     """Установить Minecraft + NeoForge (официальный установщик с maven.neoforged.net). -> id версии для запуска."""
     vid = f"neoforge-{nf_ver}"
-    has = lambda: vid in [v["id"] for v in mll.utils.get_installed_versions(mc_dir)]
+    def has():
+        # одного файла версии мало: он появляется и при прерванной установке
+        files = neoforge_files(mc_dir, nf_ver)
+        return bool(files) and all(jar_ok(f) for f in files)
+
     if has():
         return vid
+    for f in neoforge_files(mc_dir, nf_ver) or []:      # убрать недописанные, чтобы установщик сделал заново
+        if f.exists() and not jar_ok(f):
+            f.unlink()
     status(f"Установка Minecraft {mc_ver}…")
     mll.install.install_minecraft_version(mc_ver, mc_dir, callback=cb)
     status(f"Установка NeoForge {nf_ver}…")
