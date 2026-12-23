@@ -29,7 +29,8 @@ def main():
     else:
         have = {a["name"] for a in json.loads(view.stdout)["assets"] if a.get("state", "uploaded") == "uploaded"}
     with tempfile.TemporaryDirectory() as tmp:
-        for f in manifest["files"]:
+        items = manifest["files"] + [{**a, "path": a["file"]} for a in manifest.get("archives", [])]
+        for f in items:
             name = f["sha256"] + ".bin"
             if name in have:
                 continue
@@ -38,7 +39,7 @@ def main():
             print("загружаю", f["path"])
             gh("release", "upload", "mods", str(copy), "--clobber")
             copy.unlink()
-    print("запасные копии на месте:", len(manifest["files"]))
+    print("запасные копии на месте:", len(items))
 
 
 if __name__ == "__main__":

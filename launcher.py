@@ -47,7 +47,7 @@ MUTED = "#8b91a3"
 RED = "#ef5b5b"
 FONT = "Segoe UI"
 
-APP_VERSION = "1.0.8"               # версия лаунчера (тег релиза: v<версия>)
+APP_VERSION = "1.0.9"               # версия лаунчера (тег релиза: v<версия>)
 UPDATE_API = "https://api.github.com/repos/DrFrisk/AreaM2-Launcher/releases/latest"
 RELEASES_PAGE = "https://github.com/DrFrisk/AreaM2-Launcher/releases/latest"
 SETUP_NAME = "AreaM2Setup.exe"
@@ -546,6 +546,46 @@ def cleanup_old_exe():
             pass                                  # старый процесс ещё закрывается — удалим в следующий раз
 
 
+def _sync_archive(a, game_dir: Path, base, mirror, local_root, old, progress):
+    """Архив из манифеста (эмоции): скачать один раз и распаковать. -> запись для файла состояния."""
+    name, sha, sub = a["file"], a["sha256"].lower(), a["to"]
+    dest = _safe_target(game_dir, sub)
+    if old.get("sha256") == sha and all((dest / n).exists() for n in old.get("files", [])):
+        return old
+    dest.mkdir(parents=True, exist_ok=True)
+    part = game_dir / (sha[:16] + ".part")
+    if base:
+        urls = [base + "/" + urllib.parse.quote(name)] + ([f"{mirror}/{sha}.bin"] if mirror else [])
+        if not all(_url_ok(u) for u in urls):
+            raise ValueError(f"Небезопасная ссылка для {name}")
+        size = a.get("size", 0)
+        _download(urls, part, on_progress=lambda done, speed: progress(
+            f"Скачиваю {sub} — {done / 1e6:.1f} из {size / 1e6:.1f} МБ, {speed / 1e6:.2f} МБ/с",
+            min(done / max(size, 1), 1)))
+    elif local_root is not None:
+        shutil.copyfile(_safe_target(local_root, name), part)
+    else:
+        raise ValueError(f"Нет источника для {name}")
+    if _sha256(part) != sha:
+        part.unlink(missing_ok=True)
+        raise RuntimeError(f"Контрольная сумма не совпала: {name}")
+    progress(f"Распаковка: {sub}…", 1)
+    with zipfile.ZipFile(part) as z:
+        names = [i.filename for i in z.infolist() if not i.is_dir()]
+        for n in names:
+            target = _safe_target(dest, n)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(n) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+    for n in set(old.get("files", [])) - set(names):      # убрали из архива; свои файлы игрока не трогаем
+        try:
+            _safe_target(dest, n).unlink(missing_ok=True)
+        except (ValueError, OSError):
+            pass
+    part.unlink(missing_ok=True)
+    return {"sha256": sha, "files": names}
+
+
 def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
     """Привести папку сборки в соответствие с манифестом. Возвращает манифест."""
     m, local_root = load_manifest(url)
@@ -599,8 +639,15 @@ def sync_pack(url, game_dir: Path, progress=lambda text, frac: None):
             _safe_target(game_dir, rel).unlink(missing_ok=True)
         except (ValueError, OSError):
             pass
+    try:
+        old_arch = json.loads((game_dir / STATE_FILE).read_text(encoding="utf-8")).get("archives", {})
+    except Exception:
+        old_arch = {}
+    archives = {a["to"]: _sync_archive(a, game_dir, base, mirror, local_root, old_arch.get(a["to"], {}), progress)
+                for a in m.get("archives", [])}
     (game_dir / STATE_FILE).write_text(
-        json.dumps({"pack_version": m["pack_version"], "files": new_state}, indent=1), encoding="utf-8")
+        json.dumps({"pack_version": m["pack_version"], "files": new_state, "archives": archives}, indent=1),
+        encoding="utf-8")
     return m
 
 

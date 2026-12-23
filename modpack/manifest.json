@@ -1,6 +1,6 @@
 {
   "name": "Участок M2 | SCP RP",
-  "pack_version": "1.0.2",
+  "pack_version": "1.0.3",
   "minecraft": "1.21.1",
   "loader": "neoforge",
   "files": [
@@ -103,6 +103,14 @@
       "path": "mods/voicechat-neoforge-1.21.1-2.6.28.jar",
       "sha256": "319791595a51cc2d2b228cf7990532e563b364aae6536d8252399538924057ba",
       "size": 4936883
+    }
+  ],
+  "archives": [
+    {
+      "file": "emotes.zip",
+      "to": "emotes",
+      "sha256": "723992396cb61bc546c278d6cced49ba71fdb0129954b654340d1808eb4a0a31",
+      "size": 57403222
     }
   ],
   "base_url": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack",

@@ -67,6 +67,10 @@ def main():
         "loader": a.loader,
         "files": files,
     }
+    emotes = root / "emotes.zip"                      # эмоции Emotecraft одним архивом
+    if emotes.is_file():
+        manifest["archives"] = [{"file": emotes.name, "to": "emotes", "sha256": sha256(emotes),
+                                 "size": emotes.stat().st_size}]
     if a.base_url:
         manifest["base_url"] = a.base_url.rstrip("/")
         if "raw.githubusercontent.com/" in a.base_url:      # запасной источник: релиз `mods` (upload_mirror.py)
