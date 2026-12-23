@@ -2,7 +2,7 @@
 
 Зависимости: pip install -r requirements.txt
 Запуск:      python launcher.py
-Вход: офлайн (по нику).
+Вход: по нику.
 """
 import json
 import os
@@ -17,7 +17,6 @@ import threading
 import time
 import uuid
 import webbrowser
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
@@ -48,7 +47,7 @@ MUTED = "#8b91a3"
 RED = "#ef5b5b"
 FONT = "Segoe UI"
 
-APP_VERSION = "1.0.7"               # версия лаунчера (тег релиза: v<версия>)
+APP_VERSION = "1.0.8"               # версия лаунчера (тег релиза: v<версия>)
 UPDATE_API = "https://api.github.com/repos/DrFrisk/AreaM2-Launcher/releases/latest"
 RELEASES_PAGE = "https://github.com/DrFrisk/AreaM2-Launcher/releases/latest"
 SETUP_NAME = "AreaM2Setup.exe"
@@ -87,9 +86,7 @@ def installed_dir():
 
 def default_config():
     return {
-        "accounts": [{"type": "offline", "name": "Player"}],
-        "account": "Player · офлайн",
-        "ms_client_id": "",
+        "nick": "",
         "bg_rotate": True,
         "dir": default_game_dir(),
         "active": "",
@@ -148,7 +145,7 @@ def load_config():
         cfg.update(saved)
     except Exception:
         pass
-    return cfg
+    return migrate_nick(cfg)
 
 
 def save_config(cfg):
@@ -259,16 +256,8 @@ def ping_server(addr, timeout=4):
 
 
 # ======================================================================
-#  Аккаунты: офлайн, Microsoft, Ely.by
+#  Ник игрока (вход только по нику)
 # ======================================================================
-ACC_TYPES = {"offline": "офлайн", "microsoft": "Microsoft", "elyby": "Ely.by"}
-ELY_API = "https://authserver.ely.by"
-
-
-def acc_key(a):
-    return f"{a['name']} · {ACC_TYPES[a['type']]}"
-
-
 def valid_nick(n):
     return bool(n) and n.isascii() and n.replace("_", "").isalnum() and len(n) <= 16
 
@@ -277,108 +266,16 @@ def offline_uuid(name):
     return str(uuid.uuid3(uuid.NAMESPACE_OID, "OfflinePlayer:" + name))
 
 
-def ms_login(client_id, timeout=180):
-    """Вход через Microsoft: браузер + локальный redirect (OAuth, PKCE)."""
-    ma = mll.microsoft_account
-    srv = HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)
-    port = srv.server_address[1]
-    redirect = f"http://localhost:{port}"
-    srv.RequestHandlerClass = _make_handler(srv)
-    srv.result = None
-    srv.timeout = 3
-    url, state, verifier = ma.get_secure_login_data(client_id, redirect)
-    webbrowser.open(url)
-    deadline = time.time() + timeout
-    while srv.result is None and time.time() < deadline:
-        srv.handle_request()
-    srv.server_close()
-    if srv.result is None:
-        raise TimeoutError("Время входа истекло")
-    code = ma.parse_auth_code_url(redirect + srv.result, state)
-    res = ma.complete_login(client_id, None, redirect, code, verifier)
-    if "access_token" not in res:
-        raise RuntimeError(f"Microsoft не вернул профиль: {res.get('errorMessage') or res.get('error') or res}")
-    return {"type": "microsoft", "name": res["name"], "uuid": res["id"],
-            "refresh_token": res["refresh_token"]}
-
-
-def _make_handler(srv):
-    class H(BaseHTTPRequestHandler):
-        def do_GET(self):
-            if "code=" in self.path or "error=" in self.path:
-                srv.result = self.path
-            body = "<html><meta charset='utf-8'><body style='font-family:sans-serif;background:#0f1117;color:#e8eaf0;text-align:center;padding-top:80px'><h2>Готово!</h2><p>Можно закрыть вкладку и вернуться в лаунчер.</p></body></html>".encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *a):
-            pass
-    return H
-
-
-def ms_refresh(acc, client_id):
-    res = mll.microsoft_account.complete_refresh(client_id, None, None, acc["refresh_token"])
-    if "access_token" not in res:
-        raise RuntimeError("Сессия Microsoft истекла — войдите заново (Аккаунты)")
-    acc["refresh_token"] = res.get("refresh_token", acc["refresh_token"])
-    acc["name"], acc["uuid"] = res["name"], res["id"]
-    return res["access_token"]
-
-
-def _ely_post(path, payload):
-    r = requests.post(ELY_API + path, json=payload, timeout=15)
-    try:
-        data = r.json()
-    except ValueError:
-        data = {}
-    if r.status_code >= 400:
-        msg = data.get("errorMessage") or data.get("error") or f"HTTP {r.status_code}"
-        if "two factor" in msg.lower():
-            msg += " — введите пароль в виде «пароль:код_из_приложения»"
-        raise RuntimeError(f"Ely.by: {msg}")
-    return data
-
-
-def ely_login(user, password):
-    data = _ely_post("/auth/authenticate", {"username": user, "password": password,
-                                            "clientToken": uuid.uuid4().hex, "requestUser": False})
-    prof = data["selectedProfile"]
-    return {"type": "elyby", "name": prof["name"], "uuid": prof["id"],
-            "access_token": data["accessToken"], "client_token": data["clientToken"]}
-
-
-def ely_refresh(acc):
-    data = _ely_post("/auth/refresh", {"accessToken": acc["access_token"],
-                                       "clientToken": acc["client_token"], "requestUser": False})
-    acc["access_token"] = data["accessToken"]
-    return acc["access_token"]
-
-
-def ensure_authlib_injector(mc_dir):
-    jar = Path(mc_dir) / "authlib-injector.jar"
-    if not jar.exists():
-        meta = requests.get("https://authlib-injector.yushi.moe/artifact/latest.json", timeout=15).json()
-        data = requests.get(meta["download_url"], timeout=60).content
-        jar.write_bytes(data)
-    return jar
-
-
-def auth_options(acc, cfg):
-    """Возвращает (options для mll, дополнительные JVM-аргументы). Обновляет токены."""
-    if acc["type"] == "offline":
-        return {"username": acc["name"], "uuid": offline_uuid(acc["name"]), "token": "0"}, []
-    if acc["type"] == "microsoft":
-        if not cfg.get("ms_client_id"):
-            raise RuntimeError("Не задан Client ID приложения Azure (Аккаунты)")
-        token = ms_refresh(acc, cfg["ms_client_id"])
-        return {"username": acc["name"], "uuid": acc["uuid"], "token": token}, []
-    token = ely_refresh(acc)
-    jar = ensure_authlib_injector(cfg["dir"])
-    return ({"username": acc["name"], "uuid": acc["uuid"], "token": token},
-            [f"-javaagent:{jar}=ely.by"])
+def migrate_nick(cfg):
+    """Перенести ник из списка аккаунтов прежних версий и стереть сохранённые там токены."""
+    accounts = cfg.pop("accounts", None) or []
+    selected = str(cfg.pop("account", "")).split(" · ")[0]
+    cfg.pop("ms_client_id", None)
+    if not cfg.get("nick"):
+        names = [a.get("name", "") for a in accounts]
+        name = selected if selected in names else (names[0] if names else "")
+        cfg["nick"] = "" if name == "Player" else name
+    return cfg
 
 
 # ======================================================================
@@ -1004,7 +901,7 @@ class App(ctk.CTk):
         container.grid(row=0, column=1, sticky="nsew")
         container.grid_columnconfigure(0, weight=1)
         container.grid_rowconfigure(0, weight=1)
-        for name, builder in (("play", self.build_play), ("accounts", self.build_accounts),
+        for name, builder in (("play", self.build_play),
                               ("launcher", self.build_launcher)):
             f = self.backdrop.pane(container)           # страница = подложка с фоном
             f.grid(row=0, column=0, sticky="nsew")
@@ -1017,7 +914,7 @@ class App(ctk.CTk):
         self.bind("<Configure>", self.on_window_configure)
         self.after(250, self.backdrop.relayout)
         self.refresh_build_menus()
-        self.refresh_accounts()
+        self.on_nick_change()
         self.set_status("Готово к запуску." if self.builds else "Нет доступных сборок (проверьте builds.json)")
         self.check_pack_update()
         threading.Thread(target=self.refresh_remote_builds, daemon=True).start()
@@ -1038,7 +935,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(sb, text="КУБС-М2 SCP RP", font=(FONT, 18, "bold"), text_color=ACCENT).pack(pady=(0, 2))
         ctk.CTkLabel(sb, text="LAUNCHER", font=(FONT, 11), text_color=MUTED).pack(pady=(0, 18))
         self.nav = {}
-        for key, label in (("play", "▶   Играть"), ("accounts", "☻   Аккаунты"),
+        for key, label in (("play", "▶   Играть"), 
                            ("launcher", "☰   Лаунчер")):
             b = ctk.CTkButton(sb, text=label, anchor="w", height=42, corner_radius=10,
                               font=(FONT, 14), fg_color="transparent", hover_color=PANEL2,
@@ -1180,15 +1077,17 @@ class App(ctk.CTk):
         lc.pack(fill="x", pady=(0, 14))
         lc.grid_columnconfigure((0, 1), weight=1)
         ctk.CTkLabel(lc, text="Сборка", font=(FONT, 12), text_color=MUTED).grid(row=0, column=0, sticky="w", padx=22, pady=(16, 0))
-        ctk.CTkLabel(lc, text="Аккаунт", font=(FONT, 12), text_color=MUTED).grid(row=0, column=1, sticky="w", padx=22, pady=(16, 0))
+        ctk.CTkLabel(lc, text="Ник", font=(FONT, 12), text_color=MUTED).grid(row=0, column=1, sticky="w", padx=22, pady=(16, 0))
         self.build_menu = ctk.CTkOptionMenu(lc, values=["—"], height=38, font=(FONT, 14), fg_color=PANEL2,
                                             button_color=PANEL2, button_hover_color="#2a2f3d",
                                             command=self.on_build_pick)
         self.build_menu.grid(row=1, column=0, sticky="ew", padx=22, pady=(4, 8))
-        self.acc_menu = ctk.CTkOptionMenu(lc, values=["—"], height=38, font=(FONT, 14), fg_color=PANEL2,
-                                          button_color=PANEL2, button_hover_color="#2a2f3d",
-                                          command=self.on_acc_pick)
-        self.acc_menu.grid(row=1, column=1, sticky="ew", padx=22, pady=(4, 8))
+        self.nick_entry = ctk.CTkEntry(lc, height=38, font=(FONT, 14), fg_color=PANEL2, border_width=0,
+                                       placeholder_text="Введите ник")
+        if self.cfg["nick"]:
+            self.nick_entry.insert(0, self.cfg["nick"])
+        self.nick_entry.grid(row=1, column=1, sticky="ew", padx=22, pady=(4, 8))
+        self.nick_entry.bind("<KeyRelease>", self.on_nick_change)
         self.auto_var = ctk.BooleanVar(value=self.cfg["autoconnect"])
         ctk.CTkSwitch(lc, text="Сразу подключаться к серверу сборки", variable=self.auto_var,
                       progress_color=ACCENT, font=(FONT, 13),
@@ -1206,43 +1105,6 @@ class App(ctk.CTk):
         self.progress.pack(fill="x", padx=22, pady=(14, 4))
         self.status = ctk.CTkLabel(go, text="Загрузка списка версий…", font=(FONT, 12), text_color=MUTED, anchor="w")
         self.status.pack(fill="x", padx=22, pady=(0, 14))
-
-    # ---------- страница «Аккаунты» ----------
-    def build_accounts(self, p):
-        self.heading(p, "Аккаунты", "Офлайн, Microsoft (лицензия) или Ely.by")
-        add = self.card(p)
-        add.pack(fill="x", pady=(0, 14))
-        add.grid_columnconfigure(0, weight=1)
-
-        ctk.CTkLabel(add, text="Офлайн (только ник)", font=(FONT, 12), text_color=MUTED).grid(
-            row=0, column=0, sticky="w", padx=22, pady=(16, 0))
-        self.off_entry = ctk.CTkEntry(add, height=36, fg_color=PANEL2, border_width=0, placeholder_text="Ник")
-        self.off_entry.grid(row=1, column=0, sticky="ew", padx=(22, 8), pady=(4, 10))
-        ctk.CTkButton(add, text="Добавить", width=190, height=36, fg_color=PANEL2, hover_color="#2a2f3d",
-                      command=self.add_offline).grid(row=1, column=1, padx=(0, 22), pady=(4, 10))
-
-        ctk.CTkLabel(add, text="Microsoft: Client ID приложения Azure", font=(FONT, 12), text_color=MUTED).grid(
-            row=2, column=0, sticky="w", padx=22)
-        self.cid_entry = ctk.CTkEntry(add, height=36, fg_color=PANEL2, border_width=0,
-                                      placeholder_text="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
-        self.cid_entry.insert(0, self.cfg["ms_client_id"])
-        self.cid_entry.grid(row=3, column=0, sticky="ew", padx=(22, 8), pady=(4, 10))
-        ctk.CTkButton(add, text="Войти через Microsoft", width=190, height=36, fg_color=ACCENT,
-                      hover_color=ACCENT_H, text_color="#06210f",
-                      command=self.add_microsoft).grid(row=3, column=1, padx=(0, 22), pady=(4, 10))
-        ctk.CTkLabel(add, text="Как получить Client ID: portal.azure.com → App registrations → New registration → "
-                               "Personal Microsoft accounts → Redirect URI (Public client) http://localhost → "
-                               "скопируйте Application (client) ID.",
-                     font=(FONT, 11), text_color=MUTED, wraplength=640, justify="left").grid(
-            row=4, column=0, columnspan=2, sticky="w", padx=22, pady=(0, 10))
-
-        ctk.CTkButton(add, text="Войти через Ely.by", height=36, fg_color=PANEL2, hover_color="#2a2f3d",
-                      command=self.add_elyby).grid(row=5, column=0, sticky="w", padx=22, pady=(0, 16))
-
-        lst = self.card(p)
-        lst.pack(fill="both", expand=True)
-        self.acc_list = ctk.CTkScrollableFrame(lst, fg_color="transparent")
-        self.acc_list.pack(fill="both", expand=True, padx=8, pady=8)
 
     # ---------- страница «Лаунчер» ----------
     def build_launcher(self, p):
@@ -1282,107 +1144,14 @@ class App(ctk.CTk):
                                                                         sticky="e", padx=22, pady=(0, 18))
 
     # ======================================================================
-    #  Логика: аккаунты
+    #  Логика: ник
     # ======================================================================
-    def active_account(self):
-        for a in self.cfg["accounts"]:
-            if acc_key(a) == self.cfg["account"]:
-                return a
-        return self.cfg["accounts"][0] if self.cfg["accounts"] else None
-
-    def refresh_accounts(self):
-        accs = self.cfg["accounts"]
-        keys = [acc_key(a) for a in accs] or ["— нет аккаунтов —"]
-        if self.cfg["account"] not in keys:
-            self.cfg["account"] = keys[0]
-        self.acc_menu.configure(values=keys)
-        self.acc_menu.set(self.cfg["account"])
-        act = self.active_account()
-        self.sb_acc.configure(text=f"{act['name']} · {ACC_TYPES[act['type']]}" if act else "не выполнен вход")
-        for w in self.acc_list.winfo_children():
-            w.destroy()
-        for a in accs:
-            row = ctk.CTkFrame(self.acc_list, fg_color=PANEL2, corner_radius=10)
-            row.pack(fill="x", pady=3)
-            on = acc_key(a) == self.cfg["account"]
-            ctk.CTkLabel(row, text=("● " if on else "○ ") + a["name"], font=(FONT, 14, "bold"),
-                         text_color=ACCENT if on else TEXT).pack(side="left", padx=14, pady=10)
-            ctk.CTkLabel(row, text=ACC_TYPES[a["type"]], text_color=MUTED).pack(side="left")
-            ctk.CTkButton(row, text="Удалить", width=80, height=30, fg_color="transparent", hover_color=RED,
-                          command=lambda x=a: self.del_account(x)).pack(side="right", padx=8)
-            ctk.CTkButton(row, text="Выбрать", width=80, height=30, fg_color="#2a2f3d", hover_color="#343a4b",
-                          command=lambda x=a: self.on_acc_pick(acc_key(x))).pack(side="right")
+    def on_nick_change(self, _event=None):
+        nick = self.nick_entry.get().strip()
+        if nick != self.cfg["nick"]:
+            self.cfg["nick"] = nick
         save_config(self.cfg)
-
-    def on_acc_pick(self, key):
-        self.cfg["account"] = key
-        self.refresh_accounts()
-
-    def del_account(self, a):
-        self.cfg["accounts"].remove(a)
-        self.refresh_accounts()
-
-    def put_account(self, acc):
-        """Добавить или обновить аккаунт и сделать активным."""
-        self.cfg["accounts"] = [a for a in self.cfg["accounts"] if acc_key(a) != acc_key(acc)] + [acc]
-        self.cfg["account"] = acc_key(acc)
-        self.refresh_accounts()
-
-    def add_offline(self):
-        n = self.off_entry.get().strip()
-        if not valid_nick(n):
-            return messagebox.showerror("Ник", "Ник: 1–16 символов, латиница, цифры и _")
-        self.put_account({"type": "offline", "name": n})
-        self.off_entry.delete(0, "end")
-
-    def add_microsoft(self):
-        cid = self.cid_entry.get().strip()
-        if not cid:
-            return messagebox.showinfo("Microsoft", "Сначала вставьте Client ID приложения Azure (инструкция ниже поля).")
-        self.cfg["ms_client_id"] = cid
-        save_config(self.cfg)
-        self.set_status("Откройте окно браузера и войдите в аккаунт Microsoft…")
-
-        def work():
-            try:
-                acc = ms_login(cid)
-                self.ui(lambda: (self.put_account(acc), self.set_status(f"Вход выполнен: {acc['name']}")))
-            except Exception as e:
-                self.ui(lambda e=e: (self.set_status("Ошибка входа"), messagebox.showerror("Microsoft", str(e))))
-        threading.Thread(target=work, daemon=True).start()
-
-    def add_elyby(self):
-        win = ctk.CTkToplevel(self, fg_color=BG)
-        win.title("Вход через Ely.by")
-        win.geometry("340x250")
-        win.transient(self)
-        win.after(100, win.grab_set)
-        u = ctk.CTkEntry(win, placeholder_text="Логин или e-mail", height=36, fg_color=PANEL2, border_width=0)
-        u.pack(fill="x", padx=24, pady=(26, 10))
-        pw = ctk.CTkEntry(win, placeholder_text="Пароль", show="•", height=36, fg_color=PANEL2, border_width=0)
-        pw.pack(fill="x", padx=24, pady=10)
-        msg = ctk.CTkLabel(win, text="Пароль не сохраняется — только токен.", text_color=MUTED,
-                           font=(FONT, 11), wraplength=290)
-        msg.pack(pady=4)
-
-        def go():
-            user, pwd = u.get().strip(), pw.get()
-            if not user or not pwd:
-                return
-            btn.configure(state="disabled")
-            msg.configure(text="Вход…", text_color=MUTED)
-
-            def work():
-                try:
-                    acc = ely_login(user, pwd)
-                    self.ui(lambda: (self.put_account(acc), win.destroy()))
-                except Exception as e:
-                    self.ui(lambda e=e: (msg.configure(text=str(e), text_color=RED), btn.configure(state="normal")))
-            threading.Thread(target=work, daemon=True).start()
-
-        btn = ctk.CTkButton(win, text="Войти", height=38, fg_color=ACCENT, hover_color=ACCENT_H,
-                            text_color="#06210f", command=go)
-        btn.pack(fill="x", padx=24, pady=(10, 0))
+        self.sb_acc.configure(text=nick or "ник не задан")
 
     # ======================================================================
     #  Логика: сборки
@@ -1474,7 +1243,7 @@ class App(ctk.CTk):
             lines.append(f"Программа и ярлыки: {installed_dir()}")
         elif getattr(sys, "frozen", False):
             lines.append(f"Файл лаунчера: {sys.executable}")
-        lines.append("Настройки лаунчера и сохранённые аккаунты")
+        lines.append("Настройки лаунчера")
         lines += [str(t) for t in targets]
         box = ctk.CTkTextbox(win, fg_color=PANEL, font=(FONT, 12), wrap="char")
         box.insert("1.0", "\n\n".join(lines))
@@ -1571,19 +1340,21 @@ class App(ctk.CTk):
     def on_play(self):
         if self.busy:
             return
-        acc = self.active_account()
-        if not acc:
-            self.show("accounts")
-            return messagebox.showinfo("Аккаунт", "Добавьте аккаунт, чтобы играть.")
+        self.on_nick_change()
+        nick = self.cfg["nick"]
+        if not valid_nick(nick):
+            self.show("play")
+            self.nick_entry.focus_set()
+            return messagebox.showerror("Ник", "Введите ник: 1–16 символов, латиница, цифры и _")
         b = self.active
         if not b:
             return messagebox.showerror("Сборка", "Нет доступных сборок. Проверьте builds.json рядом с лаунчером.")
         self.save_misc()
         self.busy = True
         self.play_btn.configure(state="disabled", text="ЗАПУСК…")
-        threading.Thread(target=self.run_game, args=(acc, dict(b)), daemon=True).start()
+        threading.Thread(target=self.run_game, args=(nick, dict(b)), daemon=True).start()
 
-    def run_game(self, acc, b):
+    def run_game(self, nick, b):
         mc_dir = self.cfg["dir"]
         try:
             note_game_dir(self.cfg, mc_dir)
@@ -1622,13 +1393,12 @@ class App(ctk.CTk):
                 ensure_server(game_dir)             # AreaM2 всегда есть в «Сетевой игре»
             except Exception as e:
                 print("servers.dat:", e)
-            self.ui(lambda: self.set_status("Проверка аккаунта…"))
-            auth, extra_jvm = auth_options(acc, self.cfg)   # обновляет токены
-            save_config(self.cfg)
             options = {
-                **auth,
+                "username": nick,
+                "uuid": offline_uuid(nick),
+                "token": "0",
                 "gameDirectory": str(game_dir),
-                "jvmArguments": [f"-Xmx{self.cfg.get('ram') or b.get('ram', 4)}G", "-Xms512M", *extra_jvm],
+                "jvmArguments": [f"-Xmx{self.cfg.get('ram') or b.get('ram', 4)}G", "-Xms512M"],
             }
             if self.cfg["autoconnect"] and b["server"]:
                 conn_host, port, _ = resolve_addr(b["server"])   # с учётом SRV (AreaM2.exaroton.me -> :33918)
@@ -1637,8 +1407,12 @@ class App(ctk.CTk):
             self.ui(lambda: (self.set_status("Игра запущена."), self.progress.set(1)))
             if self.cfg["close_on_start"]:
                 self.ui(self.iconify)
-            proc = subprocess.Popen(cmd, cwd=str(game_dir))
-            proc.wait()
+            # без окна консоли; вывод Java пишем в файл — пригодится, если игра вылетит
+            with open(game_dir / "launcher-game.log", "wb") as out:
+                proc = subprocess.Popen(cmd, cwd=str(game_dir), stdin=subprocess.DEVNULL, stdout=out,
+                                        stderr=subprocess.STDOUT,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                proc.wait()
             self.ui(lambda: (self.set_status(f"Игра закрыта (код {proc.returncode})."), self.deiconify()))
         except Exception as e:
             self.ui(lambda e=e: self.set_status(f"Ошибка: {e}"))
