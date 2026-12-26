@@ -42,6 +42,10 @@ powershell -ExecutionPolicy Bypass -File build_exe.ps1
 
 `modpack/emotes.zip` — эмоции для Emotecraft (пакет SPEMOTES ALL, фанатский сайт spemotes.spoverlay.ru). Лаунчер скачивает архив один раз и распаковывает в папку `emotes` сборки; свои эмоции игрока не трогаются. Чтобы обновить пакет, замените архив и пересоберите манифест.
 
+## Если maven.neoforged.net недоступен
+
+Лаунчер берёт установщик и библиотеки NeoForge из релиза `mods`. При смене версии NeoForge: `python make_neoforge_offline.py <версия>`, загрузите получившийся zip в релиз `mods` и пропишите ссылку и SHA-256 в `builds.json` → `loader_offline`.
+
 ## Что где лежит
 
 | Путь | Назначение |

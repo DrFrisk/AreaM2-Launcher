@@ -47,7 +47,7 @@ MUTED = "#8b91a3"
 RED = "#ef5b5b"
 FONT = "Segoe UI"
 
-APP_VERSION = "1.0.9"               # версия лаунчера (тег релиза: v<версия>)
+APP_VERSION = "1.0.10"               # версия лаунчера (тег релиза: v<версия>)
 UPDATE_API = "https://api.github.com/repos/DrFrisk/AreaM2-Launcher/releases/latest"
 RELEASES_PAGE = "https://github.com/DrFrisk/AreaM2-Launcher/releases/latest"
 SETUP_NAME = "AreaM2Setup.exe"
@@ -130,6 +130,7 @@ def load_builds(remote=True):
             continue
         out.append({"id": b.get("id", ""), "name": b["name"], "minecraft": b["minecraft"],
                     "loader": b.get("loader", "vanilla"), "loader_version": b.get("loader_version", ""),
+                    "loader_offline": b.get("loader_offline"),
                     "ram": int(b.get("ram", 4)), "server": b.get("server", MAIN_SERVER),
                     "manifest": b.get("manifest", "")})
     return out
@@ -693,7 +694,7 @@ def jar_ok(path: Path):
         return False
 
 
-def ensure_neoforge(mc_ver, nf_ver, mc_dir, cb, status=lambda t: None):
+def ensure_neoforge(mc_ver, nf_ver, mc_dir, cb, status=lambda t: None, offline=None):
     """Установить Minecraft + NeoForge (официальный установщик с maven.neoforged.net). -> id версии для запуска."""
     vid = f"neoforge-{nf_ver}"
     def has():
@@ -709,12 +710,47 @@ def ensure_neoforge(mc_ver, nf_ver, mc_dir, cb, status=lambda t: None):
     status(f"Установка Minecraft {mc_ver}…")
     mll.install.install_minecraft_version(mc_ver, mc_dir, callback=cb)
     status(f"Установка NeoForge {nf_ver}…")
+    try:
+        _run_neoforge_installer(nf_ver, mc_dir, has)
+    except (requests.RequestException, RuntimeError, subprocess.TimeoutExpired):
+        if not offline:
+            raise
+        status("maven.neoforged.net недоступен — беру NeoForge из запасного источника…")
+        unpack_neoforge_offline(offline, mc_dir, status)
+        status(f"Установка NeoForge {nf_ver}…")
+        _run_neoforge_installer(nf_ver, mc_dir, has)
+    return vid
+
+
+def unpack_neoforge_offline(offline, mc_dir, status=lambda t: None):
+    """Скачать пакет (установщик + библиотеки NeoForge) из релиза GitHub и разложить в папке игры."""
+    url, sha = offline["url"], offline["sha256"].lower()
+    if not _url_ok(url):
+        raise ValueError("Небезопасная ссылка на запасной пакет NeoForge")
+    part = Path(mc_dir) / "neoforge-offline.part"
+    _download(url, part, on_progress=lambda done, speed: status(
+        f"Скачиваю NeoForge из запасного источника — {done / 1e6:.1f} МБ, {speed / 1e6:.2f} МБ/с"))
+    if _sha256(part) != sha:
+        part.unlink(missing_ok=True)
+        raise RuntimeError("Контрольная сумма запасного пакета NeoForge не совпала")
+    with zipfile.ZipFile(part) as z:
+        for n in z.namelist():
+            if n.endswith("/"):
+                continue
+            target = _safe_target(Path(mc_dir), n)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with z.open(n) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
+    part.unlink(missing_ok=True)
+
+
+def _run_neoforge_installer(nf_ver, mc_dir, has):
     installer = Path(mc_dir) / "installers" / f"neoforge-{nf_ver}-installer.jar"
-    if not installer.exists():
+    if not jar_ok(installer):
         installer.parent.mkdir(parents=True, exist_ok=True)
-        r = requests.get(f"{NEO_MAVEN}/{nf_ver}/neoforge-{nf_ver}-installer.jar", timeout=60)
-        r.raise_for_status()
-        installer.write_bytes(r.content)
+        part = installer.with_suffix(".part")
+        _download(f"{NEO_MAVEN}/{nf_ver}/neoforge-{nf_ver}-installer.jar", part, attempts=3)
+        part.replace(installer)
     prof = Path(mc_dir) / "launcher_profiles.json"       # установщик требует этот файл
     if not prof.exists():
         prof.write_text('{"profiles": {}, "version": 3}', encoding="utf-8")
@@ -730,7 +766,6 @@ def ensure_neoforge(mc_ver, nf_ver, mc_dir, cb, status=lambda t: None):
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if res.returncode != 0 or not has():
         raise RuntimeError("Установщик NeoForge: " + (res.stdout + res.stderr)[-500:])
-    return vid
 
 
 # ======================================================================
@@ -1417,7 +1452,8 @@ class App(ctk.CTk):
             status = lambda t: self.ui(lambda: self.set_status(t))
             installed = [v["id"] for v in mll.utils.get_installed_versions(mc_dir)]
             if b["loader"] == "neoforge":
-                launch_id = ensure_neoforge(ver, b.get("loader_version") or neoforge_latest(ver), mc_dir, cb, status)
+                launch_id = ensure_neoforge(ver, b.get("loader_version") or neoforge_latest(ver), mc_dir, cb, status,
+                                            offline=b.get("loader_offline"))
             elif b["loader"] == "fabric":
                 launch_id = next((i for i in installed if i.startswith("fabric-loader-") and i.endswith("-" + ver)), None)
                 if not launch_id:

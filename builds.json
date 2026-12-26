@@ -9,7 +9,11 @@
       "loader_version": "21.1.268",
       "ram": 6,
       "server": "AreaM2.exaroton.me",
-      "manifest": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack/manifest.json"
+      "manifest": "https://raw.githubusercontent.com/DrFrisk/AreaM2-Launcher/main/modpack/manifest.json",
+      "loader_offline": {
+        "url": "https://github.com/DrFrisk/AreaM2-Launcher/releases/download/mods/neoforge-21.1.268-offline.zip",
+        "sha256": "b5ba2b74ba65e4976fd4f3c5d10279e697b561bb75d3b3ffdba59f8c0e353cf2"
+      }
     }
   ]
 }
